@@ -1,0 +1,29 @@
+# --- web ---
+Flask==3.1.0
+Flask-SQLAlchemy==3.1.1
+Flask-Migrate==4.0.7
+flask-jwt-extended==4.7.1
+flask-cors==5.0.0
+SQLAlchemy==2.0.52
+alembic==1.16.4
+gunicorn==23.0.0
+gevent==24.11.1
+
+# --- queue ---
+huey==2.5.2
+
+# --- external services ---
+httpx==0.28.1
+requests==2.32.3
+
+# --- lecture link ingest ---
+yt-dlp[default]==2026.8.19
+
+# --- push + misc ---
+pywebpush==2.0.3
+python-dotenv==1.0.1
+myanmartools==1.2.1
+burmese-tools==0.1.2
+sqlite-vec==0.1.6
+reportlab==4.4.3
+uharfbuzz==0.52.0

@@ -1,0 +1,22 @@
+# secrets — never commit
+.env
+apikeys.md
+
+# python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# data (persistent volume, never in git)
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# client build output
+node_modules/
+client/dist/
+app/static/
+
+.DS_Store

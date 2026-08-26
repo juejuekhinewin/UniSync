@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" preserveAspectRatio="none">
+  <defs>
+    <filter id="blur"><feGaussianBlur stdDeviation="95"/></filter>
+    <linearGradient id="base" x1="0" x2="1">
+      <stop offset="0" stop-color="#f5e9d4"/><stop offset=".32" stop-color="#ffd4ae"/>
+      <stop offset=".62" stop-color="#b9b9f9"/><stop offset="1" stop-color="#f7b4eb"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="640" fill="url(#base)"/>
+  <g filter="url(#blur)" opacity=".93">
+    <ellipse cx="180" cy="100" rx="330" ry="250" fill="#fff3d9"/>
+    <ellipse cx="540" cy="430" rx="390" ry="230" fill="#f4b18f"/>
+    <ellipse cx="970" cy="120" rx="420" ry="280" fill="#665efd"/>
+    <ellipse cx="1390" cy="410" rx="350" ry="250" fill="#ea2261"/>
+    <ellipse cx="1280" cy="60" rx="290" ry="190" fill="#f96bee"/>
+  </g>
+  <rect width="1600" height="640" fill="#fff" opacity=".08"/>
+</svg>
