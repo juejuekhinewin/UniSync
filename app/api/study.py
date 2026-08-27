@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -45,6 +46,88 @@ def due_cards():
         "back": c.back, "back_my": translated.get((c.id, "back")), "ts_ms": c.ts_ms,
         "fsrs": json.loads(c.state.fsrs_json) if c.state and c.state.fsrs_json else None,
     } for c in cards]})
+
+
+@api.get("/learning/collections")
+@jwt_required()
+def learning_collections():
+    """All usable study material grouped by the lecture that produced it."""
+    user_id = current_user_id()
+    sources = (Source.query.filter_by(
+        user_id=user_id, kind=SourceKind.LECTURE, state=SourceState.READY,
+        archived=False,
+    ).order_by(Source.created_at.desc()).all())
+    source_ids = [source.id for source in sources]
+    if not source_ids:
+        return jsonify({"lectures": [], "lecture_count": 0,
+                        "card_count": 0, "quiz_count": 0})
+
+    cards = (Card.query.filter(
+        Card.source_id.in_(source_ids), Card.flagged_bad.is_(False),
+    ).order_by(Card.source_id, Card.created_at, Card.id).all())
+    quiz_rows = QuizItem.query.filter(
+        QuizItem.source_id.in_(source_ids), QuizItem.flagged.is_(False),
+    ).order_by(QuizItem.source_id, QuizItem.id).all()
+    valid_quiz = []
+    normalized_quiz = {}
+    for item in quiz_rows:
+        normalized = normalize_mcq(json.loads(item.options_json or "[]"), item.answer)
+        if normalized:
+            valid_quiz.append(item)
+            normalized_quiz[item.id] = normalized
+
+    reviewed_card_ids = {
+        card_id for card_id, in db.session.query(Review.card_id).filter(
+            Review.user_id == user_id,
+            Review.card_id.in_([card.id for card in cards]),
+        ).distinct().all()
+    } if cards else set()
+    latest_attempts = {}
+    if valid_quiz:
+        for attempt in Attempt.query.filter(
+            Attempt.user_id == user_id,
+            Attempt.quiz_item_id.in_([item.id for item in valid_quiz]),
+        ).order_by(Attempt.answered_at, Attempt.id).all():
+            latest_attempts[attempt.quiz_item_id] = attempt
+
+    cards_by_source = defaultdict(list)
+    for card in cards:
+        cards_by_source[card.source_id].append({
+            "id": card.id, "front": card.front, "back": card.back,
+            "ts_ms": card.ts_ms, "difficulty": card.difficulty,
+            "suspended": card.suspended, "reviewed": card.id in reviewed_card_ids,
+        })
+    quiz_by_source = defaultdict(list)
+    for item in valid_quiz:
+        options, answer = normalized_quiz[item.id]
+        attempt = latest_attempts.get(item.id)
+        quiz_by_source[item.source_id].append({
+            "id": item.id, "stem": item.stem, "options": options,
+            "answer": answer, "explanation": item.explanation,
+            "ts_ms": item.ts_ms, "bloom": item.bloom,
+            "attempted": attempt is not None,
+            "correct": attempt.correct if attempt else None,
+        })
+
+    lectures = []
+    for source in sources:
+        source_cards = cards_by_source[source.id]
+        source_quiz = quiz_by_source[source.id]
+        completed = sum(item["reviewed"] for item in source_cards)
+        completed += sum(item["attempted"] for item in source_quiz)
+        total = len(source_cards) + len(source_quiz)
+        lectures.append({
+            "id": source.id, "title": source.title, "origin": source.origin,
+            "thumbnail": source.thumbnail_path, "created_at": source.created_at.isoformat(),
+            "cards": source_cards, "quiz": source_quiz,
+            "card_count": len(source_cards), "quiz_count": len(source_quiz),
+            "completed_count": completed,
+            "completion_pct": _pct(completed, total),
+        })
+    return jsonify({
+        "lectures": lectures, "lecture_count": len(lectures),
+        "card_count": len(cards), "quiz_count": len(valid_quiz),
+    })
 
 
 @api.post("/reviews/batch")
@@ -236,20 +319,40 @@ def learning_progress():
             "last_activity": max(activities).isoformat() if activities else None,
         })
 
-    by_id = {row["id"]: row for row in rows}
     topics = []
     for concept_id, linked_ids in topic_sources.items():
-        linked = [by_id[source_id] for source_id in linked_ids if source_id in by_id]
-        summary = _progress_summary(linked)
+        concept = concepts[concept_id]
+        topic_cards = [
+            card for card in cards
+            if card.source_id in linked_ids
+            and _mentions_concept(concept.name, card.front, card.back)
+        ]
+        topic_quiz = [
+            item for item in valid_quiz.values()
+            if item.source_id in linked_ids
+            and _mentions_concept(concept.name, item.stem, item.answer, item.explanation)
+        ]
+        reviewed = [card for card in topic_cards if card.id in latest_reviews]
+        attempted = [item for item in topic_quiz if item.id in latest_attempts]
+        mastered = sum(latest_reviews[card.id].rating >= 3 for card in reviewed)
+        mastered += sum(latest_attempts[item.id].correct for item in attempted)
+        total = len(topic_cards) + len(topic_quiz)
+        completed = len(reviewed) + len(attempted)
         topics.append({
             "id": concept_id,
-            "name": concepts[concept_id].name,
-            "name_my": concepts[concept_id].name_my,
-            "source_count": len(linked),
+            "name": concept.name,
+            "name_my": concept.name_my,
+            "source_count": len(linked_ids),
             "source_ids": sorted(linked_ids),
-            **summary,
+            "unit_total": total,
+            "unit_completed": completed,
+            "unit_mastered": mastered,
+            "completion_pct": _pct(completed, total),
+            "mastery_pct": _pct(mastered, total),
         })
-    topics.sort(key=lambda topic: (-topic["mastery_pct"], topic["name"].casefold()))
+    topics.sort(key=lambda topic: (
+        -bool(topic["unit_total"]), -topic["mastery_pct"], topic["name"].casefold(),
+    ))
 
     active_days = {
         value.date()
@@ -272,6 +375,23 @@ def learning_progress():
 
 def _pct(value: int, total: int) -> int:
     return round(value / total * 100) if total else 0
+
+
+def _mentions_concept(name: str, *values: str | None) -> bool:
+    """Match a concept to study-item text without inheriting whole-source scores."""
+    text = f" {' '.join(_normal_words(value) for value in values if value)} "
+    if not text.strip():
+        return False
+    aliases = [name, re.sub(r"\([^)]*\)", " ", name), *re.findall(r"\(([^)]*)\)", name)]
+    for alias in aliases:
+        normalized = _normal_words(alias)
+        if normalized and f" {normalized} " in text:
+            return True
+    return False
+
+
+def _normal_words(value: str) -> str:
+    return " ".join(re.sub(r"[^\w]+", " ", value.casefold()).split())
 
 
 def _progress_summary(rows: list[dict]) -> dict:

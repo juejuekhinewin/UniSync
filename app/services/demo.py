@@ -13,6 +13,43 @@ from app.models import (
 from app.services.quizzes import normalize_mcq
 
 
+DEMO_CARDS = [
+    ("What does a neural-network weight control?", "The strength and direction of a connection between units.", 55_000, 2, 0),
+    ("What is the purpose of a loss function?", "It measures how far a prediction is from the correct answer.", 615_000, 2, 1),
+    ("Gradient descent updates weights in which direction?", "Toward a lower value of the loss function.", 701_000, 2, 1),
+    ("What mathematical rule makes backpropagation possible?", "The chain rule.", 1_242_000, 3, 2),
+    ("How does validation data reveal overfitting?", "Training improves while performance on unseen validation examples stops improving or worsens.", 1_910_000, 4, 3),
+    ("What does a neural network transform into a prediction?", "An input.", 0, 1, 0),
+    ("What changes directly while a neural network trains?", "Its connection weights.", 38_000, 1, 0),
+    ("What two values does a loss function compare?", "The model's prediction and the correct answer.", 602_000, 2, 1),
+    ("What does the slope of the loss guide?", "The direction of a gradient-descent update.", 672_000, 3, 1),
+    ("In which direction does backpropagation move through the layers?", "From the output layer back through earlier layers.", 1_214_000, 2, 2),
+    ("What can happen when a model memorizes training examples?", "It may fail to generalize to unseen inputs.", 1_876_000, 2, 3),
+    ("What does validation data test?", "How well the model performs on unseen inputs.", 1_876_000, 2, 3),
+    ("Which three methods in the lecture reduce overfitting?", "Regularization, dropout, and early stopping.", 2_522_000, 2, 3),
+    ("What problem does dropout help reduce?", "Overfitting.", 2_522_000, 1, 3),
+    ("What problem does early stopping help reduce?", "Overfitting.", 2_522_000, 1, 3),
+]
+
+DEMO_QUIZ = [
+    ("mcq", "What is changed directly during training?", ["The input data", "The weights", "The class labels", "The validation set"], "The weights", "Training adjusts weights to reduce prediction error.", 80_000, "recall"),
+    ("mcq", "Which quantity tells gradient descent how to change the weights?", ["The gradient", "The class label", "The batch name", "The validation split"], "The gradient", "The gradient gives the local direction of greatest change in loss.", 690_000, "apply"),
+    ("mcq", "Why can low training loss still describe a poor model?", ["The model may overfit", "The model has too few labels", "The loss cannot be measured", "The weights never change"], "The model may overfit", "A model can memorize training examples yet fail to generalize to unseen data.", 1_892_000, "analyze"),
+    ("mcq", "What does a neural network produce from an input?", ["A prediction", "A validation split", "A chain rule", "A dropout mask"], "A prediction", "Connected units transform an input into a prediction.", 0, "recall"),
+    ("mcq", "What does each connection in the network have?", ["A weight", "A class label", "A test score", "A fixed prediction"], "A weight", "A weight controls a connection and is adjusted during training.", 38_000, "recall"),
+    ("mcq", "What does the loss function measure?", ["Prediction error", "The number of layers", "Playback speed", "Speaker confidence"], "Prediction error", "Loss measures the distance between a prediction and the correct answer.", 602_000, "recall"),
+    ("mcq", "Which update would gradient descent prefer?", ["A step toward lower loss", "A step toward higher loss", "No weight change", "A random class label"], "A step toward lower loss", "Gradient descent follows the loss slope toward a lower value.", 672_000, "apply"),
+    ("mcq", "Where does backpropagation begin its reverse pass?", ["The output layer", "The raw dataset", "The validation split", "The first timestamp"], "The output layer", "It applies the chain rule from the output back through earlier layers.", 1_214_000, "recall"),
+    ("mcq", "Which rule is central to backpropagation?", ["The chain rule", "The product roadmap", "Early stopping", "The validation rule"], "The chain rule", "Backpropagation uses the chain rule to move error information backward.", 1_214_000, "recall"),
+    ("mcq", "What does successful generalization mean?", ["Performing well on unseen inputs", "Memorizing every training example", "Always lowering training loss", "Removing all weights"], "Performing well on unseen inputs", "Generalization concerns performance beyond the training examples.", 1_876_000, "apply"),
+    ("mcq", "Which data helps detect memorization?", ["Validation data", "Only training data", "Audio events", "Connection names"], "Validation data", "Validation performance shows whether learning transfers to unseen inputs.", 1_876_000, "apply"),
+    ("mcq", "Which outcome most strongly suggests overfitting?", ["Training improves while validation worsens", "Training and validation both improve", "Weights receive an update", "Loss is measured"], "Training improves while validation worsens", "A widening train-validation gap is evidence of overfitting.", 1_910_000, "analyze"),
+    ("mcq", "Which method named in the lecture can reduce overfitting?", ["Dropout", "Adding class labels at random", "Removing validation data", "Freezing every prediction"], "Dropout", "The lecture names dropout as one way to reduce overfitting.", 2_522_000, "recall"),
+    ("mcq", "What is the shared goal of regularization and early stopping?", ["Reduce overfitting", "Increase memorization", "Remove the loss function", "Replace backpropagation"], "Reduce overfitting", "Both methods are used to limit overfitting.", 2_522_000, "analyze"),
+    ("mcq", "Which sequence best describes the learning loop?", ["Predict, measure error, update weights", "Validate, delete labels, stop", "Memorize, remove loss, predict", "Drop out, rename layers, upload"], "Predict, measure error, update weights", "Training connects predictions, loss measurement, and weight updates.", 672_000, "analyze"),
+]
+
+
 def seed_demo() -> User:
     user = User.query.filter_by(email="demo@unisyn.local").one_or_none()
     if user is None:
@@ -93,24 +130,12 @@ def _lecture(user: User) -> None:
         db.session.add(row)
         sections.append(row)
     db.session.flush()
-    cards = [
-        ("What does a neural-network weight control?", "The strength and direction of a connection between units.", 55_000, 2, 0),
-        ("What is the purpose of a loss function?", "It measures how far a prediction is from the correct answer.", 615_000, 2, 1),
-        ("Gradient descent updates weights in which direction?", "Toward a lower value of the loss function.", 701_000, 2, 1),
-        ("What mathematical rule makes backpropagation possible?", "The chain rule.", 1_242_000, 3, 2),
-        ("How does validation data reveal overfitting?", "Training improves while performance on unseen validation examples stops improving or worsens.", 1_910_000, 4, 3),
-    ]
-    for front, back, ts, difficulty, section in cards:
+    for front, back, ts, difficulty, section in DEMO_CARDS:
         db.session.add(Card(
             source_id=source.id, section_id=sections[section].id,
             front=front, back=back, ts_ms=ts, difficulty=difficulty,
         ))
-    quiz = [
-        ("mcq", "What is changed directly during training?", ["The input data", "The weights", "The class labels", "The validation set"], "The weights", "Training adjusts weights to reduce prediction error.", 80_000, "recall"),
-        ("mcq", "Which quantity tells gradient descent how to change the weights?", ["The gradient", "The class label", "The batch name", "The validation split"], "The gradient", "The gradient gives the local direction of greatest change in loss.", 690_000, "apply"),
-        ("mcq", "Why can low training loss still describe a poor model?", ["The model may overfit", "The model has too few labels", "The loss cannot be measured", "The weights never change"], "The model may overfit", "A model can memorize training examples yet fail to generalize to unseen data.", 1_892_000, "analyze"),
-    ]
-    for qtype, stem, options, answer, explanation, ts, bloom in quiz:
+    for qtype, stem, options, answer, explanation, ts, bloom in DEMO_QUIZ:
         db.session.add(QuizItem(
             source_id=source.id, type=qtype, stem=stem,
             options_json=json.dumps(options), answer=answer,
@@ -124,21 +149,23 @@ def _ensure_demo_learning(user: User, source: Source) -> None:
         if normalize_mcq(json.loads(item.options_json or "[]"), item.answer) is None:
             db.session.delete(item)
     db.session.flush()
-    if QuizItem.query.filter_by(source_id=source.id).count() < 3:
-        existing = {
-            item.stem for item in QuizItem.query.filter_by(source_id=source.id).all()
-        }
-        additions = [
-            ("Which quantity tells gradient descent how to change the weights?", ["The gradient", "The class label", "The batch name", "The validation split"], "The gradient", "The gradient gives the local direction of greatest change in loss.", 690_000, "apply"),
-            ("Why can low training loss still describe a poor model?", ["The model may overfit", "The model has too few labels", "The loss cannot be measured", "The weights never change"], "The model may overfit", "A model can memorize training examples yet fail to generalize to unseen data.", 1_892_000, "analyze"),
-        ]
-        for stem, options, answer, explanation, ts_ms, bloom in additions:
-            if stem not in existing:
-                db.session.add(QuizItem(
-                    source_id=source.id, type="mcq", stem=stem,
-                    options_json=json.dumps(options), answer=answer,
-                    explanation=explanation, ts_ms=ts_ms, bloom=bloom,
-                ))
+    sections = {section.order: section for section in source.sections}
+    existing_cards = {card.front.casefold() for card in source.cards}
+    for front, back, ts_ms, difficulty, section_order in DEMO_CARDS:
+        if front.casefold() not in existing_cards:
+            section = sections.get(section_order)
+            db.session.add(Card(
+                source_id=source.id, section_id=section.id if section else None,
+                front=front, back=back, ts_ms=ts_ms, difficulty=difficulty,
+            ))
+    existing_quiz = {item.stem.casefold() for item in source.quiz_items}
+    for qtype, stem, options, answer, explanation, ts_ms, bloom in DEMO_QUIZ:
+        if stem.casefold() not in existing_quiz:
+            db.session.add(QuizItem(
+                source_id=source.id, type=qtype, stem=stem,
+                options_json=json.dumps(options), answer=answer,
+                explanation=explanation, ts_ms=ts_ms, bloom=bloom,
+            ))
 
     if MindNode.query.filter_by(source_id=source.id).count() == 0:
         root = MindNode(
@@ -153,7 +180,6 @@ def _ensure_demo_learning(user: User, source: Source) -> None:
             ("Backpropagation", 2, 1_214_000, ["Chain rule", "Reverse pass"]),
             ("Generalization", 3, 1_876_000, ["Validation data", "Overfitting", "Regularization"]),
         ]
-        sections = {section.order: section for section in source.sections}
         for order, (label, section_order, ts_ms, children) in enumerate(branches):
             branch = MindNode(
                 source_id=source.id, parent_id=root.id, section_id=sections[section_order].id,

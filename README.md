@@ -12,10 +12,13 @@ commitments. It supports English and Myanmar content.
 - Resumable chunk uploads that survive page refreshes and dropped connections
 - ElevenLabs Scribe transcription and speaker segmentation
 - DeepSeek artifact generation with strict local validation
-- Lecture summaries, sections, transcript editing, FSRS flashcards, and four-option MCQ quizzes
+- Lecture summaries, sections, transcript editing, and at least 15 generated flashcards plus 15 four-option MCQs per lecture
 - Interactive lecture mind maps powered by React Flow with automatic Dagre layout
 - Learning progress by topic and lecture/video source, based on real card reviews and quiz attempts
-- Exam countdown plans, cross-source concept pages, library-wide search, and transcript-grounded Q&A
+- Adaptive exam plans with persistent daily assignments, in-plan practice popups, FSRS reviews, learned-item recaps, and weak-question recovery
+- Lecture-organized study-set collection with completion celebrations for full flashcard and quiz sessions
+- Exam countdown plans, cross-source concept pages, library-wide search, and a floating source assistant with topic-gated lecture Q&A plus transcript-only meeting Q&A
+- Related lectures matched only from 1–3 extracted primary topics, plus official YouTube recommendations searched from those same topics when the Data API key is configured
 - Lecture-only flashcards, quizzes, sections, and mind maps; meetings never create them
 - Meeting summaries, decisions, open questions, commitments, and action status
 - Detailed meeting-minutes PDF, PII review, and carried-forward open questions
@@ -68,6 +71,9 @@ and meeting without spending API credits.
 
 The lecture capture card accepts individual YouTube video URLs. Meetings do not
 accept YouTube links; upload a meeting recording or use live recording instead.
+Lecture overview pages also show related lectures from the current project and
+YouTube. Project matching works locally; YouTube recommendations use
+`YOUTUBE_API_KEY` and fall back to a topic-search link when unavailable.
 
 `YOUTUBE_API_KEY` is optional but recommended for reliable title, duration, and
 availability checks through the official YouTube Data API. Caption discovery and

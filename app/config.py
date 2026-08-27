@@ -91,7 +91,7 @@ class Config:
     # BEFORE any answer is emitted. Too low a ceiling returns HTTP 200 with an
     # empty content string. See docs/API-NOTES.md.
     DEEPSEEK_MAX_TOKENS = _int("DEEPSEEK_MAX_TOKENS", 16000)
-    DEEPSEEK_GENERATION_MAX_TOKENS = _int("DEEPSEEK_GENERATION_MAX_TOKENS", 10000)
+    DEEPSEEK_GENERATION_MAX_TOKENS = _int("DEEPSEEK_GENERATION_MAX_TOKENS", 16000)
     DEEPSEEK_TIMEOUT_S = _int("DEEPSEEK_TIMEOUT_S", 900)
 
     # --- web push ---

@@ -20,6 +20,8 @@ MAX_TEXT = 4000
 BLOOM_LEVELS = {"recall", "apply", "analyze"}
 MAX_MINDMAP_DEPTH = 4          # deeper stops being readable (C9)
 MAX_MINDMAP_NODES = 400
+MAX_FLASHCARDS = 24
+MAX_QUIZ_ITEMS = 24
 
 
 # --- primitives --------------------------------------------------------------
@@ -120,6 +122,7 @@ class MindNodeOut:
 class LectureArtifacts:
     lang: str
     summary_md: str
+    main_topics: list[str]
     sections: list[SectionOut]
     cards: list[CardOut]
     quiz: list[QuizOut]
@@ -167,6 +170,8 @@ def validate_lecture(data: dict, duration_ms: int = 0) -> LectureArtifacts:
     cards: list[CardOut] = []
     seen_fronts: set[str] = set()
     for raw in _list(data.get("flashcards")) or _list(data.get("cards")):
+        if len(cards) >= MAX_FLASHCARDS:
+            break
         if not isinstance(raw, dict):
             dropped["cards"] = dropped.get("cards", 0) + 1
             continue
@@ -186,7 +191,10 @@ def validate_lecture(data: dict, duration_ms: int = 0) -> LectureArtifacts:
         ))
 
     quiz: list[QuizOut] = []
+    seen_stems: set[str] = set()
     for raw in _list(data.get("quiz")) or _list(data.get("quiz_items")):
+        if len(quiz) >= MAX_QUIZ_ITEMS:
+            break
         if not isinstance(raw, dict):
             dropped["quiz"] = dropped.get("quiz", 0) + 1
             continue
@@ -194,11 +202,16 @@ def validate_lecture(data: dict, duration_ms: int = 0) -> LectureArtifacts:
         if not stem:
             dropped["quiz"] = dropped.get("quiz", 0) + 1
             continue
+        stem_key = stem.casefold()
+        if stem_key in seen_stems:
+            dropped["quiz"] = dropped.get("quiz", 0) + 1
+            continue
         normalized = normalize_mcq(_list(raw.get("options")), raw.get("answer"))
         if normalized is None:
             dropped["quiz"] = dropped.get("quiz", 0) + 1
             continue
         options, answer = normalized
+        seen_stems.add(stem_key)
 
         bloom = _s(raw.get("bloom"), 16).lower()
         quiz.append(QuizOut(
@@ -210,6 +223,13 @@ def validate_lecture(data: dict, duration_ms: int = 0) -> LectureArtifacts:
 
     mindmap = _validate_mindmap(data.get("mindmap"), duration_ms)
 
+    main_topics, seen_t = [], set()
+    for topic in _list(data.get("main_topics")):
+        name = _s(topic.get("name") if isinstance(topic, dict) else topic, 200)
+        if name and name.casefold() not in seen_t and len(main_topics) < 3:
+            seen_t.add(name.casefold())
+            main_topics.append(name)
+
     concepts, seen_c = [], set()
     for c in _list(data.get("concepts")):
         name = _s(c.get("name") if isinstance(c, dict) else c, 200)
@@ -220,6 +240,7 @@ def validate_lecture(data: dict, duration_ms: int = 0) -> LectureArtifacts:
     return LectureArtifacts(
         lang=_s(data.get("lang"), 8) or "en",
         summary_md=_s(data.get("summary_md") or data.get("summary"), MAX_TEXT),
+        main_topics=main_topics,
         sections=sections, cards=cards, quiz=quiz, mindmap=mindmap,
         concepts=concepts,
         prerequisites=[_s(p, 200) for p in _list(data.get("prerequisites")) if _s(p, 200)],

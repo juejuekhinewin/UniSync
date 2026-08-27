@@ -5,6 +5,7 @@ import re
 import shutil
 import uuid
 from pathlib import Path
+from urllib.parse import urlencode
 
 from flask import Response, abort, current_app, jsonify, request, send_file
 from flask_jwt_extended import jwt_required
@@ -15,7 +16,7 @@ from app.api.helpers import current_user_id, require_json
 from app.api.serializers import source_card, source_detail
 from app.extensions import db
 from app.models import BlobRef, Course, Origin, Retention, Segment, Source, SourceKind, SourceState, SourceTag, Speaker, Tag, User
-from app.services import storage, transcode, translate, youtube
+from app.services import related, storage, transcode, translate, youtube
 from app.services.myanmar import normalize_text
 
 
@@ -50,6 +51,46 @@ def list_sources():
 @jwt_required()
 def get_source(source_id: int):
     return jsonify(source_detail(_source(source_id)))
+
+
+@api.get("/sources/<int:source_id>/related")
+@jwt_required()
+def related_lectures(source_id: int):
+    source = _source(source_id)
+    if source.kind != SourceKind.LECTURE:
+        abort(400, description="Related lectures are available only for lecture sources.")
+    candidates = Source.query.filter_by(
+        user_id=current_user_id(), kind=SourceKind.LECTURE,
+        state=SourceState.READY, archived=False,
+    ).all()
+    project = []
+    for item in related.rank_project_lectures(source, candidates):
+        candidate = item["source"]
+        project.append({
+            "id": candidate.id,
+            "title": candidate.title,
+            "summary": candidate.summary_md or "",
+            "duration_s": candidate.duration_s,
+            "thumbnail": candidate.thumbnail_path,
+            "origin": candidate.origin,
+            "reason": item["reason"],
+            "main_topics": item["candidate_topics"],
+            "shared_topics": item["shared_topics"],
+        })
+    library_video_ids = {
+        candidate.external_id for candidate in candidates if candidate.external_id
+    }
+    search_query = related.youtube_search_query(source)
+    youtube_items, youtube_status = youtube.search_related_lectures(
+        search_query, lang=source.lang, exclude_ids=library_video_ids, limit=4,
+    )
+    return jsonify({
+        "project": project,
+        "main_topics": related.extract_main_topics(source),
+        "youtube": youtube_items,
+        "youtube_status": youtube_status,
+        "youtube_search_url": "https://www.youtube.com/results?" + urlencode({"search_query": search_query}),
+    })
 
 
 @api.get("/sources/<int:source_id>/status")

@@ -5,7 +5,9 @@ import json
 import logging
 import re
 import shutil
+import time
 from dataclasses import dataclass
+from html import unescape
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -23,6 +25,7 @@ _YOUTUBE_HOSTS = {
     "youtube-nocookie.com",
 }
 _DATA_API_URL = "https://www.googleapis.com/youtube/v3/videos"
+_SEARCH_API_URL = "https://www.googleapis.com/youtube/v3/search"
 _ISO_DURATION = re.compile(
     r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?"
     r"(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+(?:\.\d+)?)S)?)?$"
@@ -32,6 +35,8 @@ _VTT_TIME = re.compile(
     r"(\d{2}):(\d{2}):(\d{2})[.,](\d{3})"
 )
 MAX_DURATION_S = 10 * 3600
+RELATED_CACHE_TTL_S = 6 * 3600
+_related_cache: dict[tuple, tuple[float, list[dict]]] = {}
 
 
 class YouTubeError(Exception):
@@ -233,6 +238,87 @@ def fetch_data_api_info(url: str) -> VideoInfo | None:
         automatic_captions={},
         captions_available=str(details.get("caption")).lower() == "true",
     )
+
+
+def search_related_lectures(query: str, *, lang: str | None = None,
+                            exclude_ids: set[str] | None = None,
+                            limit: int = 4) -> tuple[list[dict], str]:
+    """Return relevant embeddable YouTube videos using the official Data API.
+
+    The API no longer documents the old ``relatedToVideoId`` filter, so this
+    uses a topic query derived from the lecture structure. Results are cached
+    briefly in-process to avoid spending search quota on repeated page views.
+    """
+    from app.config import Config
+
+    api_key = (Config.YOUTUBE_API_KEY or "").strip()
+    if not api_key:
+        return [], "not_configured"
+    clean_query = re.sub(r"\s+", " ", str(query or "")).strip()[:240]
+    if not clean_query:
+        return [], "unavailable"
+    excluded = frozenset(exclude_ids or set())
+    language = (lang or "").split("-")[0].lower()
+    if not re.fullmatch(r"[a-z]{2,3}", language):
+        language = ""
+    cache_key = (clean_query.casefold(), language, excluded, int(limit))
+    cached = _related_cache.get(cache_key)
+    now = time.monotonic()
+    if cached and cached[0] > now:
+        return [dict(item) for item in cached[1]], "ready"
+    params = {
+        "part": "snippet",
+        "q": clean_query,
+        "type": "video",
+        "maxResults": min(12, max(1, int(limit)) + len(excluded) + 2),
+        "order": "relevance",
+        "safeSearch": "moderate",
+        "videoEmbeddable": "true",
+        "key": api_key,
+    }
+    if language:
+        params["relevanceLanguage"] = language
+    try:
+        response = httpx.get(_SEARCH_API_URL, params=params, timeout=20)
+    except httpx.HTTPError:
+        log.warning("YouTube related-lecture search request failed")
+        return [], "unavailable"
+    if response.status_code >= 400:
+        log.warning("YouTube related-lecture search returned HTTP %s", response.status_code)
+        return [], "unavailable"
+    try:
+        payload = response.json()
+    except (TypeError, ValueError):
+        return [], "unavailable"
+    results = []
+    for item in payload.get("items") or []:
+        video_id = str((item.get("id") or {}).get("videoId") or "")
+        if not _VIDEO_ID.fullmatch(video_id) or video_id in excluded:
+            continue
+        snippet = item.get("snippet") or {}
+        thumbnails = snippet.get("thumbnails") or {}
+        thumbnail = next((
+            (thumbnails.get(size) or {}).get("url")
+            for size in ("high", "medium", "default")
+            if (thumbnails.get(size) or {}).get("url")
+        ), None)
+        results.append({
+            "video_id": video_id,
+            "title": unescape(str(snippet.get("title") or "Untitled"))[:500],
+            "channel": unescape(str(snippet.get("channelTitle") or ""))[:200],
+            "description": unescape(str(snippet.get("description") or ""))[:600],
+            "thumbnail": thumbnail,
+            "published_at": snippet.get("publishedAt"),
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+        })
+        if len(results) >= limit:
+            break
+    if len(_related_cache) >= 64:
+        expired = [key for key, value in _related_cache.items() if value[0] <= now]
+        for key in expired or list(_related_cache)[:16]:
+            _related_cache.pop(key, None)
+    _related_cache[cache_key] = (now + RELATED_CACHE_TTL_S, results)
+    return [dict(item) for item in results], "ready"
 
 
 def _check_duration(duration: float) -> None:

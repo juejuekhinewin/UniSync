@@ -18,6 +18,7 @@ class QuizRulesTest(unittest.TestCase):
 
     def test_lecture_validation_drops_every_non_mcq_shape(self):
         result = validate_lecture({
+            "main_topics": ["Photosynthesis", "Plant energy", "Photosynthesis", "Too many"],
             "quiz": [
                 {
                     "type": "mcq", "stem": "Valid?",
@@ -27,6 +28,7 @@ class QuizRulesTest(unittest.TestCase):
                 {"type": "mcq", "stem": "Only three?", "options": ["A", "B", "C"], "answer": "A"},
             ],
         })
+        self.assertEqual(result.main_topics, ["Photosynthesis", "Plant energy", "Too many"])
         self.assertEqual(len(result.quiz), 1)
         self.assertEqual(result.quiz[0].type, "mcq")
         self.assertEqual(len(result.quiz[0].options), 4)

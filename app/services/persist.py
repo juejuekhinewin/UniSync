@@ -98,7 +98,7 @@ def lecture(source: Source, artifacts, raw_json: str) -> None:
             order=raw["order"], depth=min(4, (parent.depth + 1) if parent else raw["depth"]),
             label=raw["label"], note=raw["note"], ts_ms=raw["ts_ms"], user_created=True,
         ))
-    _concepts(source, artifacts.concepts, sections)
+    _concepts(source, artifacts.main_topics, artifacts.concepts, sections)
     db.session.commit()
 
 
@@ -163,8 +163,19 @@ def _mindmap(source_id: int, root, sections: list[Section]) -> None:
     add(root)
 
 
-def _concepts(source: Source, names: list[str], sections: list[Section]) -> None:
-    for name in names:
+def _concepts(source: Source, main_topics: list[str], names: list[str],
+              sections: list[Section]) -> None:
+    # Weight 2.0 is an explicit primary-topic marker. Legacy concept links used
+    # 1.0 for every extracted concept, so keeping the bands separate prevents
+    # older incidental concepts from silently becoming main topics.
+    weighted = [(name, 2.0) for name in main_topics]
+    weighted.extend((name, 0.35) for name in names)
+    seen = set()
+    for name, weight in weighted:
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
         slug = "-".join(name.lower().split())[:200]
         concept = Concept.query.filter_by(user_id=source.user_id, slug=slug).one_or_none()
         if concept is None:
@@ -176,5 +187,7 @@ def _concepts(source: Source, names: list[str], sections: list[Section]) -> None
         ).one_or_none()
         if not exists:
             db.session.add(ConceptLink(
-                concept_id=concept.id, source_id=source.id, section_id=None, weight=1.0
+                concept_id=concept.id, source_id=source.id, section_id=None, weight=weight
             ))
+        else:
+            exists.weight = max(exists.weight, weight)

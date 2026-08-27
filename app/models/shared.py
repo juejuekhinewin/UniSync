@@ -53,6 +53,7 @@ class ConceptLink(PKMixin, db.Model):
     concept_id: Mapped[int] = mapped_column(ForeignKey("concepts.id", ondelete="CASCADE"), index=True)
     source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
     section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"))
+    # 2.0=primary lecture topic, <=1.0=legacy/supporting concept.
     weight: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
 
     concept = relationship("Concept", back_populates="links")

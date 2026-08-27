@@ -43,8 +43,9 @@ start_ms/end_ms, a markdown summary of 2-5 sentences, and the key terms actually
 defined in it.
 
 FLASHCARDS
-Return at most 16 high-value cards for the whole lecture. Resist volume; bad
-cards poison a deck permanently.
+Return 15-20 high-value cards for the whole lecture. Cover the lecture broadly
+without repeating the same fact in different wording; bad cards poison a deck
+permanently.
 - One fact per card. Never compound.
 - The front must be answerable by someone who has not seen the back.
 - Test the concept, never the recording. "What is the role of chlorophyll?" is
@@ -53,7 +54,8 @@ cards poison a deck permanently.
 - difficulty is 1 (recall) to 5 (synthesis).
 
 QUIZ
-Return at most 8 questions for the whole lecture.
+Return 15-20 questions for the whole lecture. Spread them across the lecture's
+sections and Bloom levels rather than repeating one easy definition.
 - Every question must have type "mcq", exactly 4 distinct non-empty options,
   and exactly one correct answer copied verbatim from those options.
 - Never return cloze, short-answer, true/false, ordering, or any other format.
@@ -72,6 +74,14 @@ shallow one.
 CONCEPTS
 The named ideas a student would look up elsewhere. Canonical form, singular,
 no duplicates. "Fourier transform", not "the Fourier transforms we saw".
+
+MAIN TOPICS
+Return 1-3 canonical subject labels that describe what most of the lecture is
+actually about. Apply the coverage test: a main topic must explain a substantial
+portion of the lecture, not one example, tool, definition, side comment, or
+briefly mentioned prerequisite. Prefer one precise topic over several broad
+labels. "QR code generation with Python" is a main topic; "Python", "Pillow",
+and "image" are not main topics when they are only the language, tool, or example.
 
 SUMMARY
 Always return a clear 4-6 sentence summary of the whole lecture. State the main
@@ -149,6 +159,7 @@ Return exactly this shape:
 {
   "lang": "en",
   "summary_md": "2-4 sentence overview of the whole lecture",
+  "main_topics": ["1-3 canonical subjects covering most of the lecture"],
   "sections": [
     {"title": "", "start_ms": 0, "end_ms": 0, "summary_md": "",
      "key_terms": [{"term": "", "definition": ""}]}
@@ -185,3 +196,34 @@ Return exactly this shape:
 
 LECTURE_SYSTEM = f"{LECTURE_SYSTEM}\n\n{LECTURE_SHAPE}"
 MEETING_SYSTEM = f"{MEETING_SYSTEM}\n\n{MEETING_SHAPE}"
+
+LECTURE_SUPPLEMENT_SYSTEM = f"""
+You add missing study items to an already generated lecture set.
+
+{_SHARED_RULES}
+
+Return only new, non-duplicate flashcards and four-option MCQ quiz questions.
+Every item must be directly supported by the supplied transcript. Use different
+concepts, examples, comparisons, or reasoning angles from the existing items.
+Do not repeat an existing front or stem with cosmetic rewording.
+
+FLASHCARDS
+- One fact per card, with an unambiguous front and a concise back.
+- difficulty is 1 (recall) to 5 (synthesis).
+
+QUIZ
+- type is always "mcq".
+- Exactly 4 distinct, non-empty options and one correct answer copied verbatim
+  from those options.
+- Include a teaching explanation and bloom of recall, apply, or analyze.
+
+Return exactly this shape:
+{{
+  "flashcards": [{{"front": "", "back": "", "ts_ms": 0, "difficulty": 3}}],
+  "quiz": [
+    {{"type": "mcq", "stem": "", "options": ["", "", "", ""],
+     "answer": "<the full correct option>", "explanation": "",
+     "ts_ms": 0, "bloom": "apply"}}
+  ]
+}}
+""".strip()

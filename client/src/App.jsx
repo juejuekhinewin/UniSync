@@ -34,6 +34,7 @@ const Icon = ({ name, size = 18 }) => {
     alert: <><path d="M12 3 2.5 20h19Z"/><path d="M12 9v4m0 3v.01"/></>,
     transcript: <><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></>,
     quiz: <><circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.4 2.4 0 1 1 3.7 2c-1 .6-1.4 1-1.4 2M12 17h.01"/></>,
+    chat: <><path d="M4 5h16v11H9l-5 4Z"/><path d="M8 9h8M8 12h5"/></>,
     more: <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
     logout: <><path d="M10 4H4v16h6M14 8l4 4-4 4M8 12h10"/></>,
   }
@@ -79,13 +80,6 @@ function Welcome({ onSession, toast }) {
     } catch (error) { toast(error.message, 'error') }
     finally { setBusy(false) }
   }
-  async function demo() {
-    setBusy(true)
-    try { onSession(await api('/auth/demo', { method: 'POST' })) }
-    catch (error) { toast(error.message, 'error') }
-    finally { setBusy(false) }
-  }
-
   return <main className="welcome-page">
     <div className="mesh" />
     <nav className="marketing-nav shell">
@@ -98,10 +92,6 @@ function Welcome({ onSession, toast }) {
         <span className="eyebrow"><Icon name="spark" size={14}/> Your recordings, finally useful</span>
         <h1>Turn every lecture into knowledge that stays.</h1>
         <p>UniSync turns lectures into timestamped notes, flashcards, and quizzes. Meetings become clear summaries and next steps—in English or Myanmar.</p>
-        <div className="hero-actions">
-          <button className="button primary" onClick={demo} disabled={busy}>Explore the demo <Icon name="chevron"/></button>
-          <a className="button secondary" href="#how">See how it works</a>
-        </div>
         <div className="trust-row"><span><Icon name="check"/> Timestamped notes</span><span><Icon name="check"/> Offline study</span><span><Icon name="check"/> Self-hosted</span></div>
       </div>
       <form className="auth-card" onSubmit={submit}>
@@ -150,7 +140,7 @@ function Workspace({ session, onSignOut, toast }) {
     return () => { window.removeEventListener('online', updateOnline); window.removeEventListener('offline', updateOnline); window.removeEventListener('beforeinstallprompt', captureInstall) }
   }, [])
 
-  function navigate(name, id, ts) { setView({ name, id, ts }); setMobileNav(false) }
+  function navigate(name, id, ts, tab, returnTo) { setView({ name, id, ts, tab, returnTo }); setMobileNav(false) }
   async function changeLocale(locale) {
     try { setUser(await api('/me', { method: 'PATCH', body: JSON.stringify({ locale }) })) }
     catch (error) { toast(error.message, 'error') }
@@ -161,11 +151,13 @@ function Workspace({ session, onSignOut, toast }) {
       <button className="logo-button" onClick={() => navigate('library')}><Logo /></button>
       <nav className={cn('app-nav', mobileNav && 'open')}>
         <NavButton active={view.name === 'library'} icon="book" onClick={() => navigate('library')}>Library</NavButton>
+        <NavButton active={view.name === 'collections'} icon="quiz" onClick={() => navigate('collections')}>Study sets</NavButton>
         <NavButton active={view.name === 'progress'} icon="progress" onClick={() => navigate('progress')}>Progress</NavButton>
         <NavButton active={view.name === 'plans'} icon="clock" onClick={() => navigate('plans')}>Study plan</NavButton>
         <NavButton active={view.name === 'search'} icon="search" onClick={() => navigate('search')}>Search</NavButton>
         <NavButton active={view.name === 'review'} icon="cards" onClick={() => navigate('review')}>Review</NavButton>
         <NavButton active={view.name === 'meetings'} icon="meeting" onClick={() => navigate('meetings')}>Meetings</NavButton>
+        <button className="mobile-sign-out" onClick={onSignOut}><Icon name="logout"/>Log out</button>
       </nav>
       <div className="header-actions">
         {!online && <span className="offline-chip">Offline</span>}
@@ -178,11 +170,12 @@ function Workspace({ session, onSignOut, toast }) {
       </div>
     </header>
     <main className="workspace">
-      {view.name === 'source' && <SourceView id={view.id} initialMs={view.ts} locale={user.locale} onLocaleChange={changeLocale} onBack={() => { navigate('library'); load() }} toast={toast} />}
+      {view.name === 'source' && <SourceView id={view.id} initialMs={view.ts} initialTab={view.tab} locale={user.locale} onLocaleChange={changeLocale} onBack={() => { navigate(view.returnTo || 'library'); load() }} backLabel={view.returnTo === 'collections' ? 'Back to study sets' : view.returnTo === 'plans' ? 'Back to study plan' : 'Back to library'} onSource={sourceId => navigate('source', sourceId)} onCollections={() => navigate('collections')} toast={toast} />}
+      {view.name === 'collections' && <CollectionsView toast={toast} onStudy={(id, tab) => navigate('source', id, undefined, tab, 'collections')} />}
       {view.name === 'progress' && <ProgressView toast={toast} onSource={id => navigate('source', id)} />}
-      {view.name === 'plans' && <StudyPlans sources={sources.filter(source => source.kind === 'lecture' && source.state === 'ready')} toast={toast} onSource={id => navigate('source', id)} onReview={() => navigate('review')} />}
+      {view.name === 'plans' && <StudyPlans sources={sources.filter(source => source.kind === 'lecture' && source.state === 'ready')} toast={toast} onSource={(id, tab) => navigate('source', id, undefined, tab, 'plans')} onReview={() => navigate('review')} />}
       {view.name === 'search' && <SearchView toast={toast} onSource={(id, ts) => navigate('source', id, ts)} />}
-      {view.name === 'review' && <ReviewView locale={user.locale} toast={toast} onSource={id => navigate('source', id)} />}
+      {view.name === 'review' && <ReviewView locale={user.locale} toast={toast} onSource={id => navigate('source', id)} onCollections={() => navigate('collections')} />}
       {view.name === 'meetings' && <Library user={user} sources={sources.filter(s => s.kind === 'meeting')} loading={loading} title="Meeting notes" subtitle="Decisions, actions, and open questions—all tied to the recording." onOpen={id => navigate('source', id)} onCreated={id => navigate('source', id)} toast={toast} defaultKind="meeting" reload={load} />}
       {view.name === 'library' && <Library user={user} sources={sources} loading={loading} onOpen={id => navigate('source', id)} onCreated={id => navigate('source', id)} toast={toast} reload={load} />}
     </main>
@@ -246,7 +239,6 @@ function Library({ user, sources, loading, onOpen, onCreated, toast, reload, tit
 function Capture({ onCreated, toast, kind, user }) {
   const [mode, setMode] = useState(() => kind === 'lecture' ? 'youtube' : 'upload')
   const [url, setUrl] = useState('')
-  const [keyterms, setKeyterms] = useState('')
   const [busy, setBusy] = useState(false)
   const [uploadPct, setUploadPct] = useState(0)
   const fileRef = useRef()
@@ -263,7 +255,7 @@ function Capture({ onCreated, toast, kind, user }) {
     setBusy(true)
     try {
       const result = await api('/sources/youtube', {
-        method: 'POST', body: JSON.stringify({ url, keyterms, kind: 'lecture' }),
+        method: 'POST', body: JSON.stringify({ url, kind: 'lecture' }),
       })
       onCreated(result.source_id)
     } catch (error) { toast(error.message, 'error') }
@@ -279,9 +271,9 @@ function Capture({ onCreated, toast, kind, user }) {
     try {
       let result
       if (file.size >= 8 * 1024 * 1024) {
-        result = await resumableUpload(file, { kind, keyterms, title }, setUploadPct)
+        result = await resumableUpload(file, { kind, title }, setUploadPct)
       } else {
-        const body = new FormData(); body.append('file', file); body.append('kind', kind); body.append('keyterms', keyterms)
+        const body = new FormData(); body.append('file', file); body.append('kind', kind)
         if (title) body.append('title', title)
         result = await api('/sources/upload', { method: 'POST', body })
       }
@@ -292,16 +284,14 @@ function Capture({ onCreated, toast, kind, user }) {
   }
 
   return <section className="capture-card">
-    <div className="capture-tabs">{kind === 'lecture' && <button className={mode === 'youtube' ? 'active' : ''} onClick={() => setMode('youtube')}><Icon name="youtube"/> YouTube lecture</button>}<button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}><Icon name="upload"/> Upload recording</button>{kind === 'meeting' && <button className={mode === 'record' ? 'active' : ''} onClick={() => setMode('record')}><Icon name="mic"/> Record live</button>}</div>
+    <div className="capture-tabs">{kind === 'lecture' && <button className={mode === 'youtube' ? 'active' : ''} onClick={() => setMode('youtube')}><Icon name="youtube"/> YouTube lecture</button>}<button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}><Icon name="upload"/> {kind === 'meeting' ? 'Upload Meeting Recording' : 'Upload Lecture Recording'}</button>{kind === 'meeting' && <button className={mode === 'record' ? 'active' : ''} onClick={() => setMode('record')}><Icon name="mic"/> Record live</button>}</div>
     {mode === 'youtube' && kind === 'lecture' ? <form className="capture-form" onSubmit={submitUrl}>
       <div className="main-input"><Icon name="youtube"/><input type="url" required aria-label="YouTube lecture URL" value={url} onChange={event => setUrl(event.target.value)} placeholder="Paste a YouTube lecture link…"/><button className="button primary" disabled={busy}>{busy ? 'Adding…' : 'Add lecture'} <Icon name="chevron"/></button></div>
-      <div className="keyterm-row"><span>Optional glossary</span><input value={keyterms} onChange={event => setKeyterms(event.target.value)} placeholder="e.g. Fourier transform, mitochondria, lecturer name"/></div>
     </form> : mode === 'upload' ? <>
       <div className="upload-zone" onClick={() => !busy && fileRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); upload(e.dataTransfer.files[0]) }}>
         <input ref={fileRef} type="file" accept="audio/*,video/*" hidden onChange={e => upload(e.target.files[0])}/><span className="upload-icon"><Icon name="upload" size={24}/></span><div><strong>{busy ? 'Preparing your recording…' : 'Choose a file or drop it here'}</strong><p>Audio or video · large files upload in resumable chunks</p></div>
       </div>
       {busy && uploadPct > 0 && <div className="upload-progress"><span style={{ width:`${uploadPct}%` }}/><small>{uploadPct}% · safe to resume if the connection drops</small></div>}
-      <div className="keyterm-row upload-keyterms"><span>Optional glossary</span><input value={keyterms} onChange={e => setKeyterms(e.target.value)} placeholder="e.g. Fourier transform, mitochondria, lecturer name"/></div>
     </> : <LiveRecorder onUpload={upload} busy={busy} toast={toast}/>} 
     {mode === 'record' && <div className="capture-note"><Icon name="spark" size={15}/><span>Your recording stays in this browser until you select <strong>Process meeting</strong>.</span></div>}
   </section>
@@ -589,13 +579,14 @@ function YouTubePlayer({ videoId, onPlayerChange, onTime, onError }) {
   </div>
 }
 
-function SourceView({ id, initialMs, locale, onLocaleChange, onBack, toast }) {
+function SourceView({ id, initialMs, initialTab, locale, onLocaleChange, onBack, backLabel = 'Back to library', onSource, onCollections, toast }) {
   const [source, setSource] = useState(null)
-  const [tab, setTab] = useState('overview')
+  const [tab, setTab] = useState(initialTab || 'overview')
   const [activeMs, setActiveMs] = useState(0)
   const [bilingual, setBilingual] = useState(false)
   const [translating, setTranslating] = useState(false)
   const [speed, setSpeed] = useState(1)
+  const [chatOpen, setChatOpen] = useState(false)
   const mediaRef = useRef()
   const youtubePlayerRef = useRef(null)
   const pendingSeekMs = useRef(null)
@@ -609,7 +600,7 @@ function SourceView({ id, initialMs, locale, onLocaleChange, onBack, toast }) {
     }
     catch (error) { toast(error.message, 'error') }
   }
-  useEffect(() => { setBilingual(false); autoTranslationTried.current = false; load(false) }, [id])
+  useEffect(() => { setBilingual(false); setChatOpen(false); setTab(initialTab === 'chat' ? 'overview' : initialTab || 'overview'); autoTranslationTried.current = false; load(false) }, [id, initialTab])
   useEffect(() => {
     if (source?.state === 'ready' && initialMs != null) {
       setActiveMs(initialMs)
@@ -711,10 +702,10 @@ function SourceView({ id, initialMs, locale, onLocaleChange, onBack, toast }) {
   if (source.state !== 'ready') return <Processing source={source} onBack={onBack} onRetry={load} toast={toast}/>
   const tabs = source.kind === 'meeting'
     ? [['overview','Overview'],['transcript','Transcript'],['actions','Actions & decisions']]
-    : [['overview','Overview'],['mindmap','Mind map'],['transcript','Transcript'],['cards','Flashcards'],['quiz','Quiz'],['chat','Ask']]
+    : [['overview','Overview'],['mindmap','Mind map'],['transcript','Transcript'],['cards','Flashcards'],['quiz','Quiz']]
 
   return <>
-    <div className="detail-topbar"><button className="back-link" onClick={onBack}><Icon name="back"/> Back to library</button><div className="detail-actions"><ExportTools source={source} toast={toast}/>{!isMyanmarLanguage(source.lang) && <button className="source-language-toggle" disabled={translating} onClick={toggleBilingual}><span className={!bilingual ? 'active' : ''}>Original</span><span className={bilingual ? 'active' : ''}>{translating ? 'Translating…' : 'Both languages'}</span></button>}<DeleteSourceButton source={source} onDeleted={onBack} toast={toast}/></div></div>
+    <div className="detail-topbar"><button className="back-link" onClick={onBack}><Icon name="back"/> {backLabel}</button><div className="detail-actions"><ExportTools source={source} toast={toast}/>{!isMyanmarLanguage(source.lang) && <button className="source-language-toggle" disabled={translating} onClick={toggleBilingual}><span className={!bilingual ? 'active' : ''}>Original</span><span className={bilingual ? 'active' : ''}>{translating ? 'Translating…' : 'Both languages'}</span></button>}<DeleteSourceButton source={source} onDeleted={onBack} toast={toast}/></div></div>
     <section className="source-header">
       <div className="source-header-copy"><span className="eyebrow subtle">{source.kind.toUpperCase()} · {formatDuration(source.duration_s)}</span><h1>{source.title}</h1><p>{source.summary}</p></div>
       <div className="source-stats"><div><span>{source.kind === 'meeting' ? source.speaker_count : source.section_count}</span><small>{source.kind === 'meeting' ? 'speakers' : 'sections'}</small></div><div><span>{source.kind === 'meeting' ? source.action_count : source.card_count}</span><small>{source.kind === 'meeting' ? 'actions' : 'cards'}</small></div><div><span>{source.lang?.toUpperCase() || '—'}</span><small>language</small></div></div>
@@ -726,14 +717,14 @@ function SourceView({ id, initialMs, locale, onLocaleChange, onBack, toast }) {
       : <audio ref={mediaRef} className="media-player" controls src={mediaUrl(source.media_url)} onLoadedMetadata={restoreMedia} onTimeUpdate={trackMedia}/>}<label>Speed <select value={speed} onChange={event => setSpeed(Number(event.target.value))}>{[.5,.75,1,1.25,1.5,1.75,2].map(value => <option value={value} key={value}>{value}×</option>)}</select></label></div>} 
     <div className="detail-tabs">{tabs.map(([key,label]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}{key === 'cards' && <span>{source.cards.length}</span>}</button>)}</div>
     <section className="detail-panel">
-      {tab === 'overview' && <Overview source={source} bilingual={bilingual} jump={jump} onChanged={() => load(bilingual)} toast={toast}/>} 
+      {tab === 'overview' && <><Overview source={source} bilingual={bilingual} jump={jump} onChanged={() => load(bilingual)} toast={toast}/>{source.kind === 'lecture' && <RelatedLectures key={`related-${source.id}`} source={source} onSource={onSource}/>}</>}
       {tab === 'mindmap' && <MindMap source={source} nodes={source.mindnodes || []} bilingual={bilingual} jump={jump} onChanged={() => load(bilingual)} toast={toast}/>} 
       {tab === 'transcript' && <Transcript source={source} activeMs={activeMs} jump={jump} onChanged={load} toast={toast}/>} 
-      {tab === 'cards' && <ReviewDeck cards={source.cards} source={source} bilingual={bilingual} jump={jump} toast={toast} currentMs={activeMs} onChanged={() => load(bilingual)}/>} 
-      {tab === 'quiz' && <Quiz items={source.quiz} bilingual={bilingual} jump={jump} toast={toast}/>} 
-      {tab === 'chat' && <SourceChat source={source} jump={jump} toast={toast}/>} 
+      {tab === 'cards' && <ReviewDeck key={`cards-${source.id}`} cards={source.cards} source={source} bilingual={bilingual} jump={jump} toast={toast} onCollections={onCollections}/>}
+      {tab === 'quiz' && <Quiz key={`quiz-${source.id}`} items={source.quiz} bilingual={bilingual} jump={jump} toast={toast} onCollections={onCollections}/>}
       {tab === 'actions' && <MeetingArtifacts source={source} bilingual={bilingual} jump={jump} onChanged={() => load(bilingual)} toast={toast}/>} 
     </section>
+    <FloatingSourceChat key={`floating-chat-${source.id}`} source={source} jump={jump} toast={toast} open={chatOpen} onOpen={() => setChatOpen(true)} onClose={() => setChatOpen(false)}/>
   </>
 }
 
@@ -752,6 +743,37 @@ function Overview({ source, bilingual, jump, onChanged, toast }) {
 }
 
 function MeetingOverview({ source, bilingual, jump }) { return <div className="meeting-overview"><div className="decision-panel"><div className="panel-heading"><span><Icon name="check"/></span><div><h2>Decisions</h2><p>What the team settled.</p></div></div>{source.decisions?.map(item => <ArtifactRow key={item.id} item={item} bilingual={bilingual} jump={jump}/>)}</div><div className="decision-panel"><div className="panel-heading"><span><Icon name="quiz"/></span><div><h2>Open questions</h2><p>Carry these into the next meeting.</p></div></div>{source.questions?.map(item => <ArtifactRow key={item.id} item={item} bilingual={bilingual} jump={jump}/>)}</div><div className="speaker-bars"><h2>Speaking time</h2>{source.speakers.map(s => <div key={s.id}><span>{s.display_name}</span><div><i style={{ width: `${s.talk_ms / Math.max(...source.speakers.map(x=>x.talk_ms)) * 100}%` }}/></div><small>{formatTime(s.talk_ms)}</small></div>)}</div></div> }
+
+function RelatedLectures({ source, onSource }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let ignore = false
+    setData(null); setError('')
+    api(`/sources/${source.id}/related`).then(result => {
+      if (!ignore) setData(result)
+    }).catch(requestError => {
+      if (!ignore) setError(requestError.message)
+    })
+    return () => { ignore = true }
+  }, [source.id])
+  const youtubeMessage = data?.youtube_status === 'not_configured'
+    ? 'Configure YOUTUBE_API_KEY to show recommendations here.'
+    : data?.youtube_status === 'unavailable'
+      ? 'YouTube recommendations are temporarily unavailable.'
+      : 'No additional YouTube lectures matched this topic yet.'
+  return <section className="related-lectures">
+    <div className="related-heading"><div><span className="pill-tag">RELATED LECTURES</span><h2>Keep learning this topic</h2><p>Recommendations use only the lecture's extracted main topics.</p>{data?.main_topics?.length > 0 && <div className="related-topic-chips">{data.main_topics.map(topic => <span key={topic}>{topic}</span>)}</div>}</div>{data?.youtube_search_url && <a href={data.youtube_search_url} target="_blank" rel="noreferrer">Search YouTube <Icon name="chevron"/></a>}</div>
+    {error ? <div className="related-error"><Icon name="alert"/><span>{error}</span></div> : !data ? <div className="related-loading">{[1,2,3,4].map(item => <span key={item}/>)}</div> : <div className="related-columns">
+      <section><div className="related-source-title"><span><Icon name="book"/>In your project</span><small>{data.project.length} found</small></div>{data.project.length ? <div className="related-list">{data.project.map(item => <button className="related-card project" key={item.id} onClick={() => onSource(item.id)}><RelatedThumbnail item={item} icon="book"/><span><strong>{item.title}</strong><small>{item.reason}</small><em>{formatDuration(item.duration_s)} · Open in UniSync</em></span><Icon name="chevron"/></button>)}</div> : <div className="related-empty"><Icon name="book"/><strong>No related project lectures yet</strong><span>Add another lecture on this topic and it will appear here.</span></div>}</section>
+      <section><div className="related-source-title"><span><Icon name="youtube"/>From YouTube</span><small>{data.youtube.length} found</small></div>{data.youtube.length ? <div className="related-list">{data.youtube.map(item => <a className="related-card youtube" key={item.video_id} href={item.url} target="_blank" rel="noreferrer"><RelatedThumbnail item={item} icon="youtube"/><span><strong>{item.title}</strong><small>{item.channel || 'YouTube'}</small><em>{item.published_at ? formatDate(item.published_at) : 'Watch on YouTube'}</em></span><Icon name="chevron"/></a>)}</div> : <div className="related-empty"><Icon name="youtube"/><strong>No YouTube recommendations shown</strong><span>{youtubeMessage}</span>{data.youtube_search_url && <a href={data.youtube_search_url} target="_blank" rel="noreferrer">Search this topic on YouTube</a>}</div>}</section>
+    </div>}
+  </section>
+}
+
+function RelatedThumbnail({ item, icon }) {
+  return <span className="related-thumb" style={item.thumbnail ? { backgroundImage:`url(${item.thumbnail})` } : undefined}>{!item.thumbnail && <Icon name={icon}/>}</span>
+}
 
 function AgendaCarryForward({ source, toast, onChanged }) {
   const [questions, setQuestions] = useState([])
@@ -971,9 +993,18 @@ function ExportTools({ source, toast }) {
   return <label className="export-select"><Icon name="upload"/><select aria-label="Export source" defaultValue="" disabled={downloading} onChange={event => { const value = event.target.value; event.target.value = ''; download(value) }}><option value="" disabled>{downloading ? 'Preparing…' : 'Export'}</option>{options.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
 }
 
-function SourceChat({ source, jump, toast }) {
+function FloatingSourceChat({ source, jump, toast, open, onOpen, onClose }) {
   const [messages, setMessages] = useState([]), [question, setQuestion] = useState(''), [busy, setBusy] = useState(false)
+  const inputRef = useRef(null), endRef = useRef(null)
   useEffect(() => { api(`/sources/${source.id}/chat`).then(data => setMessages(data.messages)).catch(error => toast(error.message, 'error')) }, [source.id])
+  useEffect(() => {
+    if (!open) return
+    inputRef.current?.focus()
+    endRef.current?.scrollIntoView({ block:'nearest' })
+    const closeOnEscape = event => event.key === 'Escape' && onClose()
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [open, messages.length, busy])
   async function ask(event) {
     event.preventDefault(); if (!question.trim() || busy) return
     const text = question.trim(); setQuestion(''); setMessages(items => [...items, { role:'user', text }]); setBusy(true)
@@ -983,15 +1014,28 @@ function SourceChat({ source, jump, toast }) {
     } catch (error) { toast(error.message, 'error') }
     finally { setBusy(false) }
   }
-  return <div className="source-chat"><div className="chat-heading"><span className="pill-tag">TRANSCRIPT-GROUNDED</span><h2>Ask this lecture</h2><p>Answers use this transcript only and link back to supporting moments.</p></div><div className="chat-thread">{messages.length ? messages.map((message, index) => <article className={message.role} key={message.id || index}><strong>{message.role === 'user' ? 'You' : 'UniSync'}</strong><p>{message.text}</p>{message.citations?.length > 0 && <div className="chat-citations">{message.citations.map(citation => <button key={citation.segment_id} onClick={() => jump(citation.ts_ms)}><Icon name="play"/>{formatTime(citation.ts_ms)} · {citation.text}</button>)}</div>}</article>) : <div className="empty-state"><Icon name="spark"/><h3>Ask about a concept or explanation</h3><p>If the lecture does not cover it, UniSync will say so.</p></div>}{busy && <article className="assistant"><strong>UniSync</strong><p>Checking the transcript…</p></article>}</div><form className="chat-form" onSubmit={ask}><input value={question} onChange={event => setQuestion(event.target.value)} placeholder="What does the lecturer mean by…?"/><button className="button primary" disabled={busy || !question.trim()}>Ask</button></form></div>
+  const meeting = source.kind === 'meeting'
+  const suggestions = meeting
+    ? ['What was decided?', 'What are the action items?', 'What remains open?']
+    : ['Explain the main idea', 'What should I remember?', 'Give me an example']
+  return <aside className={cn('floating-chat-shell', open && 'open')}>
+    {open && <section className="floating-chat-panel" role="dialog" aria-modal="false" aria-labelledby={`floating-chat-title-${source.id}`}>
+      <header className="floating-chat-header"><span className="floating-chat-avatar"><Icon name="spark"/></span><div><span>{meeting ? 'TRANSCRIPT ASSISTANT' : 'LECTURE ASSISTANT'}</span><h2 id={`floating-chat-title-${source.id}`}>{meeting ? 'Ask this meeting' : 'Ask about this topic'}</h2></div><button aria-label="Close chat" onClick={onClose}>×</button></header>
+      <div className="floating-chat-scope"><Icon name="check"/><span>{meeting ? 'Answers only from the meeting transcript' : 'Answers stay within this lecture topic'}</span></div>
+      <div className="chat-thread" aria-live="polite">{messages.length ? messages.map((message, index) => <article className={message.role} key={message.id || index}><strong>{message.role === 'user' ? 'You' : 'UniSync'}</strong><p>{message.text}</p>{message.citations?.length > 0 && <div className="chat-citations">{message.citations.map(citation => <button key={citation.segment_id} onClick={() => jump(citation.ts_ms)}><Icon name="play"/>{formatTime(citation.ts_ms)} · {citation.text}</button>)}</div>}</article>) : <div className="floating-chat-empty"><span className="floating-chat-empty-icon"><Icon name="chat" size={24}/></span><h3>{meeting ? 'Ask about this recording' : 'Learn without leaving the source'}</h3><p>{meeting ? 'I will only answer from what was actually said.' : 'Ask a related question while keeping the lecture in view.'}</p><div>{suggestions.map(value => <button key={value} onClick={() => { setQuestion(value); inputRef.current?.focus() }}>{value}</button>)}</div></div>}{busy && <article className="assistant typing" aria-label="UniSync is thinking"><strong>UniSync</strong><p><i/><i/><i/></p></article>}<span ref={endRef}/></div>
+      <form className="chat-form" onSubmit={ask}><label><Icon name="chat"/><input ref={inputRef} aria-label={meeting ? 'Ask about this meeting' : 'Ask about this lecture'} value={question} onChange={event => setQuestion(event.target.value)} placeholder={meeting ? 'Ask what happened…' : 'Ask a related question…'}/></label><button className="chat-send" aria-label="Send question" disabled={busy || !question.trim()}><Icon name="chevron"/></button></form>
+    </section>}
+    {!open && <button className="floating-chat-launcher" aria-label={`Ask UniSync about this ${meeting ? 'meeting' : 'lecture'}`} aria-haspopup="dialog" aria-expanded={false} onClick={onOpen}><span><Icon name="chat"/></span><span><strong>Ask UniSync</strong><small>{meeting ? 'About this meeting' : 'About this lecture'}</small></span></button>}
+  </aside>
 }
 
-function ReviewDeck({ cards, source, bilingual = false, jump, toast, onSource, currentMs = 0, onChanged }) {
+function ReviewDeck({ cards, source, bilingual = false, jump, toast, onSource, onCollections }) {
   const [index, setIndex] = useState(0)
   const [revealed, setRevealed] = useState(false)
   const [finished, setFinished] = useState(0)
+  const [showCongratulations, setShowCongratulations] = useState(false)
   const card = cards[index % Math.max(1, cards.length)]
-  useEffect(() => { setIndex(0); setRevealed(false); setFinished(0) }, [cards.length])
+  useEffect(() => { setIndex(0); setRevealed(false); setFinished(0); setShowCongratulations(false) }, [cards.length])
   if (!cards.length) return <div className="empty-state"><Icon name="cards"/><h3>No cards yet</h3></div>
   async function rate(rating) {
     const key = `unisyn.fsrs.${card.id}`
@@ -1003,28 +1047,29 @@ function ReviewDeck({ cards, source, bilingual = false, jump, toast, onSource, c
     const now = new Date(); const result = scheduler.next(state, now, rating)
     localStorage.setItem(key, JSON.stringify(result.card))
     api('/reviews/batch', { method:'POST', body: JSON.stringify({ reviews:[{ card_id:card.id, rating, reviewed_at:now.toISOString(), client_id:crypto.randomUUID(), card:result.card, log:result.log }] }) }).catch(e => toast(e.message,'error'))
-    setFinished(x => x + 1); setRevealed(false); setIndex((index + 1) % cards.length)
+    const completedCount = finished + 1
+    setFinished(completedCount); setRevealed(false)
+    if (completedCount >= cards.length) setShowCongratulations(true)
+    else setIndex(index + 1)
   }
+  function restart() { setIndex(0); setRevealed(false); setFinished(0); setShowCongratulations(false) }
   const translated = revealed ? card.back_my : card.front_my
-  return <div className="review-area"><div className="review-top"><div><span className="eyebrow subtle">{source?.title || card.source_title}</span><h2>Focused review</h2></div><span>{finished} reviewed · {index + 1} of {cards.length}</span></div>{source && <CardTools card={card} source={source} currentMs={currentMs} onChanged={onChanged} toast={toast}/>}<div className={cn('flashcard', revealed && 'revealed')} onClick={() => setRevealed(true)}><span className="card-label">{revealed ? 'ANSWER' : 'QUESTION'}</span><div className="bilingual-card-copy"><h3>{revealed ? card.back : card.front}</h3>{bilingual && translated && <p className="myanmar-block">{translated}</p>}</div>{!revealed && <p>Think of the answer, then reveal it.</p>}{revealed && <button className="time-button" onClick={e => { e.stopPropagation(); source ? jump(card.ts_ms) : onSource?.(card.source_id) }}><Icon name="play"/>{formatTime(card.ts_ms)} · See the source</button>}<span className="reveal-hint">{revealed ? 'How well did you remember?' : 'Click to reveal'}</span></div>{revealed && <div className="ratings"><button onClick={() => rate(Rating.Again)}><span>Again</span><small>&lt; 1 min</small></button><button onClick={() => rate(Rating.Hard)}><span>Hard</span><small>Needs work</small></button><button onClick={() => rate(Rating.Good)} className="recommended"><span>Good</span><small>Remembered</small></button><button onClick={() => rate(Rating.Easy)}><span>Easy</span><small>Confident</small></button></div>}</div>
+  return <><div className="review-area"><div className="review-top"><div><span className="eyebrow subtle">{source?.title || card.source_title}</span><h2>Focused review</h2></div><span>{Math.min(finished, cards.length)} reviewed · {Math.min(index + 1, cards.length)} of {cards.length}</span></div><div className={cn('flashcard', revealed && 'revealed')} onClick={() => setRevealed(true)}><span className="card-label">{revealed ? 'ANSWER' : 'QUESTION'}</span><div className="bilingual-card-copy"><h3>{revealed ? card.back : card.front}</h3>{bilingual && translated && <p className="myanmar-block">{translated}</p>}</div>{!revealed && <p>Think of the answer, then reveal it.</p>}{revealed && <button className="time-button" onClick={e => { e.stopPropagation(); source ? jump(card.ts_ms) : onSource?.(card.source_id) }}><Icon name="play"/>{formatTime(card.ts_ms)} · See the source</button>}<span className="reveal-hint">{revealed ? 'How well did you remember?' : 'Click to reveal'}</span></div>{revealed && <div className="ratings"><button onClick={() => rate(Rating.Again)}><span>Again</span><small>&lt; 1 min</small></button><button onClick={() => rate(Rating.Hard)}><span>Hard</span><small>Needs work</small></button><button onClick={() => rate(Rating.Good)} className="recommended"><span>Good</span><small>Remembered</small></button><button onClick={() => rate(Rating.Easy)}><span>Easy</span><small>Confident</small></button></div>}</div>{showCongratulations && <CompletionModal kind="flashcards" count={cards.length} onClose={() => setShowCongratulations(false)} onRestart={restart} onCollections={onCollections}/>}</>
 }
 
-function CardTools({ card, source, currentMs, onChanged, toast }) {
-  async function edit() {
-    const front = window.prompt('Card question', card.front)?.trim(); if (!front) return
-    const back = window.prompt('Card answer', card.back)?.trim(); if (!back) return
-    try { await api(`/artifacts/cards/${card.id}`, { method:'PATCH', body:JSON.stringify({ front, back }) }); onChanged() } catch (error) { toast(error.message, 'error') }
-  }
-  async function patch(data) { try { await api(`/artifacts/cards/${card.id}`, { method:'PATCH', body:JSON.stringify(data) }); onChanged() } catch (error) { toast(error.message, 'error') } }
-  async function add() {
-    const front = window.prompt('New card question')?.trim(); if (!front) return
-    const back = window.prompt('New card answer')?.trim(); if (!back) return
-    try { await api(`/sources/${source.id}/artifacts/cards`, { method:'POST', body:JSON.stringify({ front, back, ts_ms:Math.round(currentMs) }) }); onChanged() } catch (error) { toast(error.message, 'error') }
-  }
-  return <div className="card-tools"><button onClick={add}><Icon name="plus"/>Add at current time</button><button onClick={edit}><Icon name="edit"/>Edit</button><button onClick={() => patch({ suspended:!card.suspended })}>{card.suspended ? 'Resume' : 'Suspend'}</button><button onClick={() => patch({ flagged_bad:true })}><Icon name="trash"/>Flag bad</button></div>
+function ReviewView({ locale, toast, onSource, onCollections }) { const [cards,setCards]=useState(null); useEffect(()=>{api('/reviews/due?limit=30').then(x=>setCards(x.cards)).catch(e=>toast(e.message,'error'))},[]); return <><section className="page-heading"><div><span className="eyebrow subtle">SPACED REPETITION</span><h1>Today’s review</h1><p>A small, focused session keeps knowledge available when you need it.</p></div></section>{cards ? <ReviewDeck key={cards.map(card=>card.id).join('-')} cards={cards} bilingual={locale==='my'&&cards.some(card=>card.front_my||card.back_my)} toast={toast} onSource={onSource} onCollections={onCollections}/> : <div className="detail-loading"><span/><span/></div>}</> }
+
+function CompletionModal({ kind, count, correct, onClose, onRestart, onCollections }) {
+  const quiz = kind === 'quiz'
+  return <div className="completion-overlay" role="presentation" onMouseDown={event => event.target === event.currentTarget && onClose()}><section className="completion-modal" role="dialog" aria-modal="true" aria-labelledby="completion-title"><div className="celebration-mark"><Icon name="spark" size={30}/><i/><i/><i/></div><span className="pill-tag">SET COMPLETE</span><h2 id="completion-title">Congratulations!</h2><p>{quiz ? `You answered all ${count} quiz questions${correct == null ? '.' : ` and got ${correct} correct.`}` : `You reviewed all ${count} flashcards in this set.`}</p><div className="completion-actions"><button className="button secondary" onClick={onRestart}>Study again</button>{onCollections && <button className="button primary" onClick={onCollections}>View all study sets</button>}</div><button className="completion-close" aria-label="Close congratulations" onClick={onClose}>×</button></section></div>
 }
 
-function ReviewView({ locale, toast, onSource }) { const [cards,setCards]=useState(null); useEffect(()=>{api('/reviews/due?limit=30').then(x=>setCards(x.cards)).catch(e=>toast(e.message,'error'))},[]); return <><section className="page-heading"><div><span className="eyebrow subtle">SPACED REPETITION</span><h1>Today’s review</h1><p>A small, focused session keeps knowledge available when you need it.</p></div></section>{cards ? <ReviewDeck cards={cards} bilingual={locale==='my'&&cards.some(card=>card.front_my||card.back_my)} toast={toast} onSource={onSource}/> : <div className="detail-loading"><span/><span/></div>}</> }
+function CollectionsView({ toast, onStudy }) {
+  const [data, setData] = useState(null)
+  useEffect(() => { api('/learning/collections').then(setData).catch(error => toast(error.message, 'error')) }, [])
+  if (!data) return <div className="detail-loading"><span/><span/><span/></div>
+  return <><section className="page-heading collection-heading"><div><span className="eyebrow subtle">YOUR COMPLETE STUDY LIBRARY</span><h1>Flashcards & quizzes</h1><p>Every learning set is organized by the lecture it came from.</p></div><div className="collection-totals"><span><strong>{data.card_count}</strong> flashcards</span><span><strong>{data.quiz_count}</strong> quiz questions</span></div></section>{data.lectures.length ? <div className="lecture-collections">{data.lectures.map((lecture, lectureIndex) => <details className="lecture-collection" open={lectureIndex===0} key={lecture.id}><summary><div className="collection-source-mark"><Icon name={lecture.origin.startsWith('youtube')?'youtube':'book'}/></div><div><h2>{lecture.title}</h2><p>{lecture.card_count} flashcards · {lecture.quiz_count} quiz questions</p></div><div className="collection-progress"><strong>{lecture.completion_pct}%</strong><span>practised</span></div><Icon name="chevron"/></summary><div className="collection-actions"><button className="button secondary compact" onClick={()=>onStudy(lecture.id,'cards')}><Icon name="cards"/>Study flashcards</button><button className="button primary compact" onClick={()=>onStudy(lecture.id,'quiz')}><Icon name="quiz"/>Take quiz</button></div><div className="collection-columns"><section><div className="collection-list-heading"><span><Icon name="cards"/>Flashcards</span><small>{lecture.cards.filter(item=>item.reviewed).length}/{lecture.card_count} reviewed</small></div><div className="collection-items">{lecture.cards.map((card,index)=><details className="collection-item" key={card.id}><summary><b>{index+1}</b><span>{card.front}</span>{card.reviewed&&<em><Icon name="check"/>Done</em>}<Icon name="chevron"/></summary><div><strong>Answer</strong><p>{card.back}</p><small>Difficulty {card.difficulty} · {formatTime(card.ts_ms)}</small></div></details>)}</div></section><section><div className="collection-list-heading"><span><Icon name="quiz"/>Quiz questions</span><small>{lecture.quiz.filter(item=>item.attempted).length}/{lecture.quiz_count} answered</small></div><div className="collection-items">{lecture.quiz.map((item,index)=><details className="collection-item" key={item.id}><summary><b>{index+1}</b><span>{item.stem}</span>{item.attempted&&<em className={item.correct?'correct':''}><Icon name="check"/>{item.correct?'Correct':'Tried'}</em>}<Icon name="chevron"/></summary><div><strong>Answer</strong><p>{item.answer}</p>{item.explanation&&<p className="collection-explanation">{item.explanation}</p>}<small>{item.bloom} · {formatTime(item.ts_ms)}</small></div></details>)}</div></section></div></details>)}</div> : <div className="empty-state"><Icon name="cards" size={28}/><h3>No study sets yet</h3><p>Add a lecture and let UniSync generate its flashcards and quiz.</p></div>}</>
+}
 
 function SearchView({ toast, onSource }) {
   const [query, setQuery] = useState(''), [kind, setKind] = useState(''), [results, setResults] = useState(null), [busy, setBusy] = useState(false)
@@ -1052,9 +1097,15 @@ function newStudyPlanForm() {
 function StudyPlans({ sources, toast, onSource, onReview }) {
   const [plans, setPlans] = useState(null), [creating, setCreating] = useState(false)
   const [saving, setSaving] = useState(false), [deleting, setDeleting] = useState(null)
+  const [expanded, setExpanded] = useState(null)
+  const [session, setSession] = useState(null)
   const [form, setForm] = useState(newStudyPlanForm)
   async function load() {
-    try { setPlans((await api('/study-plans')).plans) }
+    try {
+      const result = await api('/study-plans')
+      setPlans(result.plans)
+      setExpanded(value => value ?? result.plans[0]?.id ?? null)
+    }
     catch (error) { setPlans([]); toast(error.message, 'error') }
   }
   useEffect(() => { load() }, [])
@@ -1062,7 +1113,8 @@ function StudyPlans({ sources, toast, onSource, onReview }) {
     event.preventDefault()
     setSaving(true)
     try {
-      await api('/study-plans', { method:'POST', body:JSON.stringify(form) })
+      const plan = await api('/study-plans', { method:'POST', body:JSON.stringify(form) })
+      setExpanded(plan.id)
       setCreating(false); setForm(newStudyPlanForm()); await load(); toast('Your study plan is ready.')
     }
     catch (error) { toast(error.message, 'error') }
@@ -1078,14 +1130,110 @@ function StudyPlans({ sources, toast, onSource, onReview }) {
   function toggleAll() {
     setForm(value => ({ ...value, source_ids:value.source_ids.length === sources.length ? [] : sources.map(source => source.id) }))
   }
-  return <><section className="page-heading"><div><span className="eyebrow subtle">EXAM COUNTDOWN</span><h1>Study plans</h1><p>Daily targets now use the work you have actually completed—not the number of times you repeated it.</p></div><button className="button primary" onClick={() => setCreating(!creating)}><Icon name="plus"/>{creating ? 'Cancel' : 'New plan'}</button></section>{creating && <form className="plan-form" onSubmit={create}><label>Plan name<input required maxLength="240" value={form.name} onChange={event => setForm({ ...form, name:event.target.value })}/></label><label>Exam date<input type="date" required min={localDateValue()} value={form.exam_date} onChange={event => setForm({ ...form, exam_date:event.target.value })}/></label><fieldset><legend><span>Lectures in scope</span>{sources.length > 0 && <button type="button" onClick={toggleAll}>{form.source_ids.length === sources.length ? 'Clear all' : 'Select all'}</button>}</legend>{sources.length ? sources.map(source => <label key={source.id}><input type="checkbox" checked={form.source_ids.includes(source.id)} onChange={event => setForm({ ...form, source_ids:event.target.checked ? [...form.source_ids, source.id] : form.source_ids.filter(id => id !== source.id) })}/><span>{source.title}</span></label>) : <p className="plan-form-empty">Add and finish processing a lecture before building a plan.</p>}</fieldset><button className="button primary" disabled={saving || !form.name.trim() || !form.exam_date || !form.source_ids.length}>{saving ? 'Building…' : 'Build plan'}</button></form>}{plans === null ? <div className="detail-loading"><span/><span/></div> : plans.length ? <div className="plan-grid">{plans.map(plan => <article key={plan.id} className={cn(plan.cram_mode && 'cram')}><div className="plan-top"><span className="pill-tag">{plan.cram_mode ? 'CRAM MODE' : plan.days_remaining === 0 ? 'EXAM TODAY' : `${plan.days_remaining} DAYS LEFT`}</span><button className="icon-button" aria-label={`Delete ${plan.name}`} title="Delete plan" disabled={deleting === plan.id} onClick={() => remove(plan)}><Icon name="trash"/></button></div><h2>{plan.name}</h2><p>{formatDate(plan.exam_date)} · {plan.source_count} {plan.source_count === 1 ? 'lecture' : 'lectures'}</p>{plan.source_count === 0 ? <p className="plan-warning">The lectures in this plan are no longer available. Delete it and build a new plan.</p> : <><div className="plan-today"><div><span className="pill-tag">TODAY’S FOCUS</span><strong>{plan.estimated_minutes} min</strong></div><p>{plan.remaining_items ? `${plan.remaining_items} learning items remain before the exam.` : 'Everything in this plan has been practised.'}</p></div><div className="plan-targets"><span><strong>{plan.daily_reviews}</strong> due reviews</span><span><strong>{plan.daily_new_cards}</strong> new cards</span><span><strong>{plan.daily_quiz}</strong> quiz questions</span></div><div className="plan-coverage"><div><strong>{plan.completion_pct}% complete</strong><span>{plan.completed_items} of {plan.total_items} items practised</span></div><ProgressTrack value={plan.completion_pct}/><small>Projected exam-day coverage: {plan.projected_coverage_pct}%</small></div><div className="plan-sources">{plan.sources.map(source => <button key={source.id} onClick={() => onSource(source.id)}><span><strong>{source.title}</strong><small>{source.completed_items}/{source.total_items} complete</small></span><b>{source.completion_pct}%</b><Icon name="chevron"/></button>)}</div><div className="plan-actions">{plan.daily_reviews > 0 && <button className="button secondary compact" onClick={onReview}>Start due reviews</button>}{plan.sources[0] && <button className="button primary compact" onClick={() => onSource(plan.sources[0].id)}>Continue lecture</button>}</div>{plan.cram_mode && <p className="plan-warning">Time is tight. This plan prioritizes daily coverage while keeping the workload capped.</p>}</>}</article>)}</div> : <div className="empty-state"><Icon name="clock"/><h3>No exam plan yet</h3><p>Select your lecture sources and an exam date to get an honest daily target.</p></div>}</>
+  function openSession(plan, day, startKind) {
+    if (!day || !day.total_count) return
+    setSession({ planId:plan.id, date:day.date, startKind })
+  }
+  const sessionPlan = plans?.find(plan => plan.id === session?.planId)
+  const sessionDay = sessionPlan?.schedule.find(day => day.date === session?.date)
+  return <>
+    <section className="page-heading plan-heading"><div><span className="eyebrow subtle">ADAPTIVE EXAM PREP</span><h1>Your study plan</h1><p>Reviews come first, practice targets your weakest lecture, and the workload adapts as you complete it.</p></div><button className="button primary" onClick={() => setCreating(!creating)}><Icon name="plus"/>{creating ? 'Cancel' : 'New plan'}</button></section>
+    {creating && <form className="plan-form" onSubmit={create}><label>Plan name<input required maxLength="240" value={form.name} onChange={event => setForm({ ...form, name:event.target.value })}/></label><label>Exam date<input type="date" required min={localDateValue()} value={form.exam_date} onChange={event => setForm({ ...form, exam_date:event.target.value })}/></label><fieldset><legend><span>Lectures in scope</span>{sources.length > 0 && <button type="button" onClick={toggleAll}>{form.source_ids.length === sources.length ? 'Clear all' : 'Select all'}</button>}</legend>{sources.length ? sources.map(source => <label key={source.id}><input type="checkbox" checked={form.source_ids.includes(source.id)} onChange={event => setForm({ ...form, source_ids:event.target.checked ? [...form.source_ids, source.id] : form.source_ids.filter(id => id !== source.id) })}/><span>{source.title}</span></label>) : <p className="plan-form-empty">Add and finish processing a lecture before building a plan.</p>}</fieldset><button className="button primary" disabled={saving || !form.name.trim() || !form.exam_date || !form.source_ids.length}>{saving ? 'Building…' : 'Build plan'}</button></form>}
+    {plans === null ? <div className="detail-loading"><span/><span/></div> : plans.length ? <div className="plan-grid">{plans.map(plan => <article key={plan.id} className={cn('study-plan-card', plan.cram_mode && 'cram')}>
+      <div className="plan-top"><div><span className="pill-tag">{plan.cram_mode ? 'CRAM MODE' : plan.days_remaining === 0 ? 'EXAM TODAY' : `${plan.days_remaining} DAYS LEFT`}</span><span className="plan-phase">{plan.phase}</span></div><button className="icon-button" aria-label={`Delete ${plan.name}`} title="Delete plan" disabled={deleting === plan.id} onClick={() => remove(plan)}><Icon name="trash"/></button></div>
+      <div className="plan-title"><div><h2>{plan.name}</h2><p>{formatDate(plan.exam_date)} · {plan.source_count} {plan.source_count === 1 ? 'lecture' : 'lectures'}</p></div><div className="plan-time"><strong>{plan.estimated_minutes}</strong><span>minutes today</span></div></div>
+      {plan.source_count === 0 ? <p className="plan-warning">The lectures in this plan are no longer available. Delete it and build a new plan.</p> : <>
+        <div className="plan-strategy"><Icon name="spark"/><div><strong>{plan.phase}</strong><p>{plan.strategy}</p></div></div>
+        <div className="plan-metrics"><span><strong>{plan.completion_pct}%</strong>coverage</span><span><strong>{plan.projected_coverage_pct}%</strong>projected</span><span><strong>{plan.quiz_accuracy_pct == null ? '—' : `${plan.quiz_accuracy_pct}%`}</strong>quiz accuracy</span><span><strong>{plan.weak_quiz_count}</strong>weak questions</span></div>
+        <section className="plan-agenda"><div className="plan-section-title"><div><span className="pill-tag">TODAY</span><h3>Practice and review</h3></div><small>{plan.break_minutes ? `Includes a ${plan.break_minutes}-minute break` : 'Focused session'}</small></div>
+          {plan.today_tasks.length ? <div className="agenda-list">{plan.today_tasks.map((task, index) => <div className="agenda-task" key={task.id}><span className="agenda-number">{index + 1}</span><span className={cn('agenda-icon', task.kind)}><Icon name={task.icon}/></span><div><strong>{task.title}</strong><p>{task.description}</p><small>{task.count} {task.unit} · {task.minutes} min</small></div><button className="button secondary compact" onClick={() => openSession(plan, plan.schedule.find(day => day.date === task.session_date), task.start_kind)}>Practice here<Icon name="chevron"/></button></div>)}</div> : <div className="plan-rest"><Icon name="check"/><div><strong>Today’s learning work is complete</strong><p>Open today below to see what you learned, or return when the next review is due.</p></div></div>}
+        </section>
+        <div className="plan-coverage"><div><strong>{plan.completed_items} of {plan.total_items} items practised</strong><span>{plan.practice_items_remaining} practice items remain</span></div><ProgressTrack value={plan.completion_pct}/></div>
+        <section className="plan-lectures"><div className="plan-section-title"><div><span className="pill-tag">PRIORITY ORDER</span><h3>Lecture readiness</h3></div></div><div className="plan-sources">{plan.sources.map(source => <button key={source.id} onClick={() => onSource(source.id)}><span><strong>{source.title}</strong><small>{source.remaining_cards} cards · {source.remaining_quiz} new questions{source.weak_quiz ? ` · ${source.weak_quiz} weak` : ''}</small></span><b>{source.completion_pct}%</b><Icon name="chevron"/></button>)}</div></section>
+        <section className="plan-calendar"><button className="plan-calendar-toggle" onClick={() => setExpanded(expanded === plan.id ? null : plan.id)}><span><span className="pill-tag">DAILY SESSIONS</span><strong>{Math.min(plan.schedule.length, plan.schedule_days_total)}-day schedule</strong></span><span>{expanded === plan.id ? 'Hide' : 'Show'} <Icon name="chevron"/></span></button>{expanded === plan.id && <div className="schedule-days">{plan.schedule.map(day => <button key={day.date} className={cn(day.status, day.status === 'complete' && 'recovery')} onClick={() => openSession(plan, day)} disabled={!day.total_count}><span><strong>{day.label}</strong><small>{formatDate(day.date)}</small></span><b>{day.status === 'complete' ? 'Completed' : day.total_count ? `${day.completed_count}/${day.total_count}` : 'Rest'}</b><div><em>{day.reviews} reviews</em><em>{day.new_cards} cards</em><em>{day.quiz} quiz</em></div><p>{day.source_titles.length ? day.source_titles.join(' · ') : 'No assignment — spaced recovery day'}</p><ProgressTrack value={day.completion_pct}/></button>)}</div>}{expanded === plan.id && plan.schedule_days_total > plan.schedule.length && <p className="schedule-note">Showing the current 14-day window. Past sessions stay saved, and difficult items are added to the next session.</p>}</section>
+        {plan.cram_mode && <p className="plan-warning">Time is tight. Reviews are capped and new material is prioritized so the plan stays achievable.</p>}
+      </>}
+    </article>)}</div> : <div className="empty-state"><Icon name="clock"/><h3>No exam plan yet</h3><p>Select your lecture sources and an exam date. UniSync will build daily practice, spaced reviews, and a realistic workload.</p></div>}
+    {sessionPlan && sessionDay && <DailyStudySession key={`${sessionPlan.id}-${sessionDay.date}-${session.startKind || 'all'}`} plan={sessionPlan} day={sessionDay} startKind={session.startKind} toast={toast} onClose={async () => { setSession(null); await load() }}/>}
+  </>
+}
+
+function DailyStudySession({ plan, day, startKind, toast, onClose }) {
+  const [steps] = useState(() => {
+    const cards = day.cards.filter(card => !card.completed).map(card => ({ type:'card', kind:card.assignment_type === 'review' ? 'review' : 'cards', item:card }))
+    const quiz = day.quiz_items.filter(item => !item.completed).map(item => ({ type:'quiz', kind:'quiz', item }))
+    const values = [...cards, ...quiz]
+    if (!startKind) return values
+    return values.sort((left, right) => Number(right.kind === startKind) - Number(left.kind === startKind))
+  })
+  const [index, setIndex] = useState(0), [revealed, setRevealed] = useState(false)
+  const [choice, setChoice] = useState(''), [feedback, setFeedback] = useState(null)
+  const [busy, setBusy] = useState(false), [complete, setComplete] = useState(steps.length === 0)
+  const [sessionCompleted, setSessionCompleted] = useState(0), [quizScore, setQuizScore] = useState({ correct:0, answered:0 })
+  const step = steps[index]
+  const progress = Math.round((day.completed_count + sessionCompleted) / Math.max(1, day.total_count) * 100)
+
+  async function remember(itemType, itemId, extra = {}) {
+    await api(`/study-plans/${plan.id}/sessions/${day.date}/progress`, {
+      method:'POST', body:JSON.stringify({ item_type:itemType, item_id:itemId, ...extra }),
+    })
+  }
+  function advance() {
+    const completed = sessionCompleted + 1
+    setSessionCompleted(completed)
+    if (index >= steps.length - 1) { setComplete(true); return }
+    setIndex(value => value + 1); setRevealed(false); setChoice(''); setFeedback(null)
+  }
+  async function rateCard(rating) {
+    if (busy || !step) return
+    setBusy(true)
+    try {
+      const card = step.item, key = `unisyn.fsrs.${card.id}`
+      let state = createEmptyCard()
+      try {
+        const saved = JSON.parse(localStorage.getItem(key)) || card.fsrs
+        if (saved) state = { ...saved, due:new Date(saved.due), last_review:saved.last_review ? new Date(saved.last_review) : undefined }
+      } catch { /* begin a fresh schedule */ }
+      const now = new Date(), result = scheduler.next(state, now, rating)
+      localStorage.setItem(key, JSON.stringify(result.card))
+      await api('/reviews/batch', { method:'POST', body:JSON.stringify({ reviews:[{
+        card_id:card.id, rating, reviewed_at:now.toISOString(), client_id:crypto.randomUUID(),
+        card:result.card, log:result.log,
+      }] }) })
+      await remember('card', card.id, { rating })
+      advance()
+    } catch (error) { toast(error.message, 'error') }
+    finally { setBusy(false) }
+  }
+  async function answerQuiz() {
+    if (!choice || busy || feedback || !step) return
+    setBusy(true)
+    try {
+      const result = await api(`/quiz/${step.item.id}/attempts`, { method:'POST', body:JSON.stringify({ response:choice }) })
+      await remember('quiz', step.item.id)
+      setQuizScore(value => ({ correct:value.correct + Number(result.correct), answered:value.answered + 1 }))
+      setFeedback({ correct:result.correct, answer:result.answer })
+    } catch (error) { toast(error.message, 'error') }
+    finally { setBusy(false) }
+  }
+  function nextQuiz() { advance() }
+
+  const existingRecap = [...day.recap.cards, ...day.recap.quiz]
+  if (complete) return <div className="study-session-overlay" role="presentation"><section className="study-session-modal session-complete" role="dialog" aria-modal="true" aria-labelledby="daily-session-title"><button className="completion-close" aria-label="Close daily session" onClick={onClose}>×</button><div className="celebration-mark"><Icon name="spark" size={30}/><i/><i/><i/></div><span className="pill-tag">{day.status === 'complete' && !sessionCompleted ? 'SESSION SAVED' : 'DAILY GOAL COMPLETE'}</span><h2 id="daily-session-title">{day.label}: remembered.</h2><p>Great work. UniSync saved this session to {formatDate(day.date)} and will carry difficult items into the next study day.</p><div className="session-result-grid"><span><strong>{day.completed_count + sessionCompleted}/{day.total_count}</strong>items completed</span><span><strong>{quizScore.answered ? `${quizScore.correct}/${quizScore.answered}` : 'Saved'}</strong>{quizScore.answered ? 'quiz score' : 'progress'}</span></div>{existingRecap.length > 0 && <details className="session-recap" open={!sessionCompleted}><summary>What you learned before</summary><ul>{existingRecap.slice(0, 8).map((value, recapIndex) => <li key={`${value}-${recapIndex}`}>{value}</li>)}</ul></details>}<button className="button primary" onClick={onClose}>Back to study plan</button></section></div>
+  if (!step) return null
+  const isCard = step.type === 'card', item = step.item
+  return <div className="study-session-overlay" role="presentation"><section className="study-session-modal" role="dialog" aria-modal="true" aria-labelledby="daily-session-title"><button className="completion-close" aria-label="Close daily session" onClick={onClose}>×</button><header className="session-header"><div><span className="pill-tag">{day.label.toUpperCase()} · {step.kind === 'review' ? 'SPACED REVIEW' : step.kind === 'cards' ? 'FLASHCARD' : 'QUIZ PRACTICE'}</span><h2 id="daily-session-title">{plan.name}</h2><p>{formatDate(day.date)} · {item.source_title}</p></div><strong>{Math.min(day.total_count, day.completed_count + sessionCompleted + 1)} of {day.total_count}</strong></header><ProgressTrack value={progress}/>
+    {isCard ? <><button className={cn('session-flashcard', revealed && 'revealed')} onClick={() => setRevealed(true)}><span>{revealed ? 'ANSWER' : 'QUESTION'}</span><h3>{revealed ? item.back : item.front}</h3><p>{revealed ? 'How well did you remember this?' : 'Answer aloud, then reveal the card.'}</p></button>{revealed && <div className="session-ratings"><button disabled={busy} onClick={() => rateCard(Rating.Again)}><strong>Again</strong><span>Repeat tomorrow</span></button><button disabled={busy} onClick={() => rateCard(Rating.Hard)}><strong>Hard</strong><span>Needs another review</span></button><button disabled={busy} className="recommended" onClick={() => rateCard(Rating.Good)}><strong>Good</strong><span>Remembered</span></button><button disabled={busy} onClick={() => rateCard(Rating.Easy)}><strong>Easy</strong><span>Confident</span></button></div>}</> : <><div className="session-quiz"><span className="pill-tag">ASSIGNED QUESTION</span><h3>{item.stem}</h3><div className="options">{item.options.map(option => <button key={option} disabled={!!feedback} className={cn(choice === option && 'selected', feedback && option === feedback.answer && 'correct', feedback && choice === option && !feedback.correct && 'wrong')} onClick={() => setChoice(option)}><i/><span>{option}</span></button>)}</div>{feedback && <div className={cn('answer-feedback', feedback.correct ? 'correct' : 'learn')}><strong>{feedback.correct ? 'Correct — nicely remembered.' : 'Review this before tomorrow.'}</strong><p>{item.explanation}</p>{!feedback.correct && <p><b>Answer:</b> {feedback.answer}</p>}</div>}</div><div className="session-footer"><span>{quizScore.correct} correct in this session</span>{feedback ? <button className="button primary" onClick={nextQuiz}>{index >= steps.length - 1 ? 'Finish session' : 'Next assigned item'}</button> : <button className="button primary" disabled={!choice || busy} onClick={answerQuiz}>{busy ? 'Saving…' : 'Check answer'}</button>}</div></>}
+  </section></div>
 }
 
 function ProgressView({ toast, onSource }) {
   const [progress, setProgress] = useState(null)
+  const [showAllTopics, setShowAllTopics] = useState(false)
   useEffect(() => { api('/learning/progress').then(setProgress).catch(error => toast(error.message, 'error')) }, [])
   if (!progress) return <div className="detail-loading"><span/><span/><span/></div>
   const { overview, topics, sources } = progress
+  const visibleTopics = showAllTopics ? topics : topics.slice(0, 6)
   return <>
     <section className="page-heading progress-heading">
       <div><span className="eyebrow subtle">LEARNING ANALYTICS</span><h1>Your learning progress</h1><p>Coverage shows what you practised. Mastery counts correct quiz answers and successful card reviews.</p></div>
@@ -1098,14 +1246,16 @@ function ProgressView({ toast, onSource }) {
         <ProgressMetric value={overview.streak_days} label="Day streak" detail={`${overview.review_count} card reviews logged`} />
         <ProgressMetric value={overview.topic_count} label="Topics" detail={`Across ${overview.source_count} lecture sources`} />
       </section>
-      <section className="progress-section">
-        <div className="progress-section-title"><div><span className="pill-tag">BY TOPIC</span><h2>Concept mastery</h2><p>Topics connect related ideas across all of your lecture sources.</p></div></div>
-        {topics.length ? <div className="topic-progress-grid">{topics.map(topic => <article className="topic-progress-card" key={topic.id}>
-          <div className="topic-progress-top"><span className={cn('mastery-status', masteryClass(topic.mastery_pct))}>{masteryLabel(topic.mastery_pct)}</span><small>{topic.source_count} {topic.source_count === 1 ? 'source' : 'sources'}</small></div>
-          <h3>{topic.name}</h3>{topic.name_my && <p className="myanmar-copy">{topic.name_my}</p>}
-          <ProgressTrack value={topic.mastery_pct}/>
-          <div className="topic-progress-meta"><span><strong>{topic.mastery_pct}%</strong> mastery</span><span>{topic.unit_mastered}/{topic.unit_total} strong</span></div>
-        </article>)}</div> : <div className="progress-callout"><Icon name="map"/><div><strong>Topics will appear with newly processed lectures</strong><span>Your source-level progress is already available below.</span></div></div>}
+      <section className="progress-section concept-progress-section">
+        <div className="progress-section-title"><div><span className="pill-tag">BY TOPIC</span><h2>Concept mastery</h2><p>A quick view of the concepts you have practised.</p></div>{topics.length > 0 && <span className="concept-count">{topics.length} {topics.length === 1 ? 'concept' : 'concepts'}</span>}</div>
+        {topics.length ? <>
+          <div className="topic-progress-list">{visibleTopics.map(topic => <article className="topic-progress-row" key={topic.id}>
+            <div className="topic-progress-copy"><h3>{topic.name}</h3>{topic.name_my && <p className="myanmar-copy">{topic.name_my}</p>}<span>{topic.unit_total ? `${topic.unit_completed}/${topic.unit_total} related items practised` : 'No matching practice evidence yet'}</span></div>
+            <div className="topic-progress-bar">{topic.unit_total ? <ProgressTrack value={topic.mastery_pct}/> : <div className="progress-track unavailable" aria-label="No practice evidence"/>}</div>
+            <div className="topic-progress-score"><strong>{topic.unit_total ? `${topic.mastery_pct}%` : '—'}</strong><span className={cn('topic-progress-state', topic.unit_total && masteryClass(topic.mastery_pct))}>{topic.unit_total ? masteryLabel(topic.mastery_pct) : `${topic.source_count} ${topic.source_count === 1 ? 'source' : 'sources'}`}</span></div>
+          </article>)}</div>
+          {topics.length > 6 && <button className="topic-progress-toggle" onClick={() => setShowAllTopics(value => !value)}>{showAllTopics ? 'Show fewer concepts' : `Show all ${topics.length} concepts`}</button>}
+        </> : <div className="progress-callout"><Icon name="map"/><div><strong>Topics will appear with newly processed lectures</strong><span>Your source-level progress is already available below.</span></div></div>}
       </section>
       <section className="progress-section">
         <div className="progress-section-title"><div><span className="pill-tag">BY SOURCE</span><h2>Lecture and video progress</h2><p>See exactly where to continue in each source.</p></div></div>
@@ -1125,27 +1275,30 @@ function ProgressTrack({ value }) { return <div className="progress-track" aria-
 function masteryClass(value) { return value >= 75 ? 'strong' : value >= 35 ? 'growing' : 'new' }
 function masteryLabel(value) { return value >= 75 ? 'Strong' : value >= 35 ? 'Growing' : 'Getting started' }
 
-function Quiz({ items, bilingual, jump, toast }) {
-  const [mode,setMode]=useState('practice'), [index,setIndex]=useState(0), [answer,setAnswer]=useState(''), [checked,setChecked]=useState(false), [saving,setSaving]=useState(false), [testAnswers,setTestAnswers]=useState([]), [finished,setFinished]=useState(false)
+function Quiz({ items, bilingual, jump, toast, onCollections }) {
+  const [mode,setMode]=useState('practice'), [index,setIndex]=useState(0), [answer,setAnswer]=useState(''), [checked,setChecked]=useState(false), [saving,setSaving]=useState(false), [sessionAnswers,setSessionAnswers]=useState([]), [finished,setFinished]=useState(false), [showCongratulations,setShowCongratulations]=useState(false)
   const pool = mode === 'weak' ? (items.filter(item => item.bloom !== 'recall').length ? items.filter(item => item.bloom !== 'recall') : items) : items
   if (!items.length) return <div className="empty-state"><Icon name="quiz"/><h3>No quiz questions yet</h3></div>
   const item=pool[index % pool.length], correct=answer.trim().toLowerCase()===item.answer.trim().toLowerCase()
   function next(){setIndex((index+1)%pool.length);setAnswer('');setChecked(false)}
-  function changeMode(value){setMode(value);setIndex(0);setAnswer('');setChecked(false);setTestAnswers([]);setFinished(false)}
+  function changeMode(value){setMode(value);setIndex(0);setAnswer('');setChecked(false);setSessionAnswers([]);setFinished(false);setShowCongratulations(false)}
+  function finish(){setFinished(true);setShowCongratulations(true)}
   async function check(){
     if (!answer || saving) return
     setSaving(true)
     try {
-      await api(`/quiz/${item.id}/attempts`, { method:'POST', body:JSON.stringify({ response:answer }) })
+      const result = await api(`/quiz/${item.id}/attempts`, { method:'POST', body:JSON.stringify({ response:answer }) })
+      const answers = [...sessionAnswers, { id:item.id, correct:result.correct }]
+      setSessionAnswers(answers)
       if (mode === 'test') {
-        const answers = [...testAnswers, { id:item.id, correct }]; setTestAnswers(answers)
-        if (index >= pool.length - 1) setFinished(true); else next()
+        if (index >= pool.length - 1) finish(); else next()
       } else setChecked(true)
     }
     catch (error) { toast(error.message, 'error') }
     finally { setSaving(false) }
   }
-  return <div className="quiz-area"><div className="quiz-modes"><button className={mode==='practice'?'active':''} onClick={()=>changeMode('practice')}>Practice</button><button className={mode==='test'?'active':''} onClick={()=>changeMode('test')}>Test</button><button className={mode==='weak'?'active':''} onClick={()=>changeMode('weak')}>Weak areas</button></div>{finished ? <div className="quiz-card quiz-finished"><span className="pill-tag">TEST COMPLETE</span><h2>{testAnswers.filter(item=>item.correct).length} of {testAnswers.length} correct</h2><p>Review weak explanations in Practice mode, where every answer links back to the lecture.</p><button className="button primary" onClick={()=>changeMode('practice')}>Review answers</button></div> : <><div className="quiz-progress"><span>Question {index+1} of {pool.length}</span><div><i style={{width:`${(index+1)/pool.length*100}%`}}/></div><small>{item.bloom}</small></div><div className="quiz-card"><span className="pill-tag">4-OPTION MCQ</span><h2>{item.stem}{bilingual && item.stem_my && <small className="myanmar-copy">{item.stem_my}</small>}</h2><div className="options">{item.options.map((option, optionIndex)=><button className={cn(answer===option&&'selected',checked&&option===item.answer&&'correct',checked&&answer===option&&option!==item.answer&&'wrong')} onClick={()=>!checked&&setAnswer(option)} key={option}><i/><span>{option}{bilingual && item.options_my?.[optionIndex] && <small className="myanmar-copy">{item.options_my[optionIndex]}</small>}</span></button>)}</div>{!checked?<button className="button primary" disabled={!answer||saving} onClick={check}>{saving?'Saving…':mode==='test'?(index===pool.length-1?'Finish test':'Save & next'):'Check answer'}</button>:<div className={cn('answer-feedback',correct?'correct':'learn')}><strong>{correct?'That’s right.':'Review the answer'}</strong><p>{item.explanation}{bilingual && item.explanation_my && <span className="myanmar-copy">{item.explanation_my}</span>}</p>{!correct&&<p><b>Answer:</b> {item.answer}{bilingual && item.answer_my && <span className="myanmar-copy">{item.answer_my}</span>}</p>}<div><button className="time-button" onClick={()=>jump(item.ts_ms)}><Icon name="play"/>Watch this part</button><button className="button primary" onClick={next}>Next question</button></div></div>}</div></>}</div>
+  const correctCount=sessionAnswers.filter(row=>row.correct).length
+  return <><div className="quiz-area"><div className="quiz-modes"><button className={mode==='practice'?'active':''} onClick={()=>changeMode('practice')}>Practice</button><button className={mode==='test'?'active':''} onClick={()=>changeMode('test')}>Test</button><button className={mode==='weak'?'active':''} onClick={()=>changeMode('weak')}>Weak areas</button></div>{finished ? <div className="quiz-card quiz-finished"><span className="pill-tag">QUIZ COMPLETE</span><h2>{correctCount} of {sessionAnswers.length} correct</h2><p>Review the explanations in Practice mode, where every answer links back to the lecture.</p><button className="button primary" onClick={()=>changeMode('practice')}>Review answers</button></div> : <><div className="quiz-progress"><span>Question {index+1} of {pool.length}</span><div><i style={{width:`${(index+1)/pool.length*100}%`}}/></div><small>{item.bloom}</small></div><div className="quiz-card"><span className="pill-tag">4-OPTION MCQ</span><h2>{item.stem}{bilingual && item.stem_my && <small className="myanmar-copy">{item.stem_my}</small>}</h2><div className="options">{item.options.map((option, optionIndex)=><button className={cn(answer===option&&'selected',checked&&option===item.answer&&'correct',checked&&answer===option&&option!==item.answer&&'wrong')} onClick={()=>!checked&&setAnswer(option)} key={option}><i/><span>{option}{bilingual && item.options_my?.[optionIndex] && <small className="myanmar-copy">{item.options_my[optionIndex]}</small>}</span></button>)}</div>{!checked?<button className="button primary" disabled={!answer||saving} onClick={check}>{saving?'Saving…':mode==='test'?(index===pool.length-1?'Finish quiz':'Save & next'):'Check answer'}</button>:<div className={cn('answer-feedback',correct?'correct':'learn')}><strong>{correct?'That’s right.':'Review the answer'}</strong><p>{item.explanation}{bilingual && item.explanation_my && <span className="myanmar-copy">{item.explanation_my}</span>}</p>{!correct&&<p><b>Answer:</b> {item.answer}{bilingual && item.answer_my && <span className="myanmar-copy">{item.answer_my}</span>}</p>}<div><button className="time-button" onClick={()=>jump(item.ts_ms)}><Icon name="play"/>Watch this part</button><button className="button primary" onClick={index>=pool.length-1?finish:next}>{index>=pool.length-1?'Finish quiz':'Next question'}</button></div></div>}</div></>}</div>{showCongratulations&&<CompletionModal kind="quiz" count={pool.length} correct={correctCount} onClose={()=>setShowCongratulations(false)} onRestart={()=>changeMode(mode)} onCollections={onCollections}/>}</>
 }
 
 function MeetingArtifacts({ source, bilingual, jump, onChanged, toast }) {

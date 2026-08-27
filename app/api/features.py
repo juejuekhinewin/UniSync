@@ -23,6 +23,7 @@ from app.models import (
     Segment, Source, SourceKind, SourceState, SourceTag, Speaker, Tag, User,
 )
 from app.services import exports, translate
+from app.services.quizzes import normalize_mcq
 
 
 def _source(source_id: int) -> Source:
@@ -189,6 +190,49 @@ def delete_study_plan(plan_id: int):
     return "", 204
 
 
+@api.post("/study-plans/<int:plan_id>/sessions/<session_date>/progress")
+@jwt_required()
+@require_json
+def save_study_session_progress(plan_id: int, session_date: str):
+    plan = ExamPlan.query.filter_by(id=plan_id, user_id=current_user_id()).one_or_none()
+    if plan is None: abort(404, description="This study plan was not found.")
+    try: datetime.strptime(session_date, "%Y-%m-%d")
+    except ValueError: abort(400, description="Session date must use YYYY-MM-DD.")
+    storage = json_load(plan.source_ids_json, {})
+    assignments = storage.get("assignments", {}) if isinstance(storage, dict) else {}
+    session = assignments.get(session_date)
+    if not isinstance(session, dict): abort(404, description="This study session was not found.")
+    data = request.get_json() or {}
+    item_type = str(data.get("item_type") or "")
+    try: item_id = int(data.get("item_id"))
+    except (TypeError, ValueError): abort(400, description="Choose a valid study item.")
+    assigned_key = "quiz_ids" if item_type == "quiz" else "new_card_ids" if item_type == "card" else None
+    assigned_ids = set(session.get(assigned_key, [])) if assigned_key else set()
+    if item_type == "card": assigned_ids.update(session.get("review_card_ids", []))
+    if item_id not in assigned_ids: abort(400, description="This item is not assigned to that session.")
+    completed_key = "completed_quiz_ids" if item_type == "quiz" else "completed_card_ids"
+    completed = list(dict.fromkeys([*session.get(completed_key, []), item_id]))
+    session[completed_key] = completed
+
+    future_date = next((value for value in sorted(assignments) if value > session_date), None)
+    if future_date:
+        future = assignments[future_date]
+        if item_type == "card" and int(data.get("rating") or 0) <= 2:
+            future["review_card_ids"] = list(dict.fromkeys([
+                *future.get("review_card_ids", []), item_id,
+            ]))
+        if item_type == "quiz":
+            latest = Attempt.query.filter_by(
+                user_id=plan.user_id, quiz_item_id=item_id,
+            ).order_by(Attempt.answered_at.desc(), Attempt.id.desc()).first()
+            if latest is not None and not latest.correct:
+                future["quiz_ids"] = list(dict.fromkeys([*future.get("quiz_ids", []), item_id]))
+    plan.source_ids_json = json.dumps(storage)
+    db.session.commit()
+    return jsonify({"session_date": session_date, "item_type": item_type,
+                    "item_id": item_id, "completed": True})
+
+
 def _owned_lecture_ids(values) -> list[int]:
     if not isinstance(values, (list, tuple, set)):
         return []
@@ -201,7 +245,8 @@ def _owned_lecture_ids(values) -> list[int]:
 
 
 def _plan(plan: ExamPlan) -> dict:
-    requested_ids = json_load(plan.source_ids_json, [])
+    plan_storage = json_load(plan.source_ids_json, [])
+    requested_ids = plan_storage.get("source_ids", []) if isinstance(plan_storage, dict) else plan_storage
     sources = Source.query.filter(
         Source.user_id == plan.user_id, Source.kind == SourceKind.LECTURE,
         Source.state == SourceState.READY, Source.archived.is_(False),
@@ -223,11 +268,17 @@ def _plan(plan: ExamPlan) -> dict:
             Review.user_id == plan.user_id, Review.card_id.in_(card_ids),
         ).distinct().all()
     } if card_ids else set()
-    attempted_quiz_ids = {
-        quiz_id for quiz_id, in db.session.query(Attempt.quiz_item_id).filter(
+    latest_attempts = {}
+    if quiz_ids:
+        for attempt in Attempt.query.filter(
             Attempt.user_id == plan.user_id, Attempt.quiz_item_id.in_(quiz_ids),
-        ).distinct().all()
-    } if quiz_ids else set()
+        ).order_by(Attempt.answered_at, Attempt.id).all():
+            latest_attempts[attempt.quiz_item_id] = attempt
+    attempted_quiz_ids = set(latest_attempts)
+    correct_quiz_ids = {
+        quiz_id for quiz_id, attempt in latest_attempts.items() if attempt.correct
+    }
+    weak_quiz_ids = attempted_quiz_ids - correct_quiz_ids
     due_review_ids = {
         card_id for card_id, in db.session.query(CardState.card_id).filter(
             CardState.user_id == plan.user_id, CardState.card_id.in_(card_ids),
@@ -245,7 +296,8 @@ def _plan(plan: ExamPlan) -> dict:
     card_cap = 40 if cram else 20
     review_cap = 60 if cram else 30
     daily_new_cards = min(card_cap, math.ceil(remaining_cards / days) if remaining_cards else 0)
-    daily_quiz = min(20, math.ceil(remaining_quiz / days) if remaining_quiz else 0)
+    quiz_practice_remaining = remaining_quiz + len(weak_quiz_ids)
+    daily_quiz = min(20, math.ceil(quiz_practice_remaining / days) if quiz_practice_remaining else 0)
     daily_reviews = min(review_cap, len(due_review_ids))
     completion_pct = round(completed / max(1, total) * 100)
     projected_completed = min(total, completed + days * (daily_new_cards + daily_quiz))
@@ -256,6 +308,11 @@ def _plan(plan: ExamPlan) -> dict:
         source_quiz_ids = {item.id for item in quizzes if item.source_id == source.id}
         source_total = len(source_card_ids) + len(source_quiz_ids)
         source_completed = len(source_card_ids & reviewed_card_ids) + len(source_quiz_ids & attempted_quiz_ids)
+        source_attempts = source_quiz_ids & attempted_quiz_ids
+        source_correct = source_quiz_ids & correct_quiz_ids
+        source_remaining_cards = len(source_card_ids - reviewed_card_ids)
+        source_remaining_quiz = len(source_quiz_ids - attempted_quiz_ids)
+        source_weak = len(source_quiz_ids & weak_quiz_ids)
         source_progress.append({
             "id": source.id,
             "title": source.title,
@@ -263,22 +320,202 @@ def _plan(plan: ExamPlan) -> dict:
             "completed_items": source_completed,
             "remaining_items": max(0, source_total - source_completed),
             "completion_pct": round(source_completed / max(1, source_total) * 100),
+            "remaining_cards": source_remaining_cards,
+            "remaining_quiz": source_remaining_quiz,
+            "due_reviews": len(source_card_ids & due_review_ids),
+            "weak_quiz": source_weak,
+            "quiz_accuracy_pct": round(len(source_correct) / len(source_attempts) * 100)
+            if source_attempts else None,
         })
-    estimated_minutes = daily_reviews + (daily_new_cards * 2) + (daily_quiz * 2)
+    focus_sources = sorted(
+        source_progress,
+        key=lambda source: (
+            -source["weak_quiz"], -source["due_reviews"],
+            source["completion_pct"], -source["remaining_items"], source["title"].casefold(),
+        ),
+    )
+    plan_storage = _ensure_plan_storage(
+        plan, plan_storage, source_ids, cards, quizzes, due_review_ids,
+        reviewed_card_ids, correct_quiz_ids, weak_quiz_ids,
+    )
+    schedule = _stored_plan_schedule(plan_storage, cards, quizzes, sources)
+    today = next((session for session in schedule if session["date"] == date.today().isoformat()), None)
+    today_tasks = _today_session_tasks(today)
+    estimated_minutes = sum(task["minutes"] for task in today_tasks)
+    break_minutes = 5 if estimated_minutes >= 35 else 0
+    estimated_minutes += break_minutes
+    quiz_accuracy = round(len(correct_quiz_ids) / len(attempted_quiz_ids) * 100) if attempted_quiz_ids else None
+    if remaining == 0 and not weak_quiz_ids:
+        phase, strategy = "Maintenance", "Keep only the scheduled reviews. Your coverage work is complete."
+    elif cram:
+        phase, strategy = "Cram safely", "Cover every lecture once, then spend the remaining time on retrieval and mistakes."
+    elif completion_pct < 35:
+        phase, strategy = "Build foundations", "Learn small card batches, then test them immediately with practice questions."
+    elif weak_quiz_ids or completion_pct < 75:
+        phase, strategy = "Guided practice", "Prioritize weak quiz areas while preserving spaced-review intervals."
+    else:
+        phase, strategy = "Consolidate", "Use closed-book practice and spaced reviews; avoid unnecessary rereading."
     return {
         "id": plan.id, "name": plan.name, "exam_date": plan.exam_date.isoformat(),
         "days_remaining": max(0, (plan.exam_date - date.today()).days),
         "source_ids": source_ids, "source_count": len(source_ids), "remaining_items": remaining,
+        "practice_items_remaining": remaining + len(weak_quiz_ids),
         "total_items": total, "completed_items": completed,
         "completion_pct": completion_pct,
         "daily_reviews": daily_reviews,
         "daily_new_cards": daily_new_cards,
         "daily_quiz": daily_quiz,
         "estimated_minutes": estimated_minutes,
+        "break_minutes": break_minutes,
         "cram_mode": cram,
         "projected_coverage_pct": projected_coverage_pct,
-        "sources": source_progress,
+        "phase": phase,
+        "strategy": strategy,
+        "quiz_accuracy_pct": quiz_accuracy,
+        "weak_quiz_count": len(weak_quiz_ids),
+        "today_tasks": today_tasks,
+        "schedule": schedule,
+        "schedule_days_total": days,
+        "sources": focus_sources,
     }
+
+
+def _ensure_plan_storage(
+    plan: ExamPlan,
+    storage,
+    source_ids: list[int],
+    cards: list[Card],
+    quizzes: list[QuizItem],
+    due_review_ids: set[int],
+    reviewed_card_ids: set[int],
+    correct_quiz_ids: set[int],
+    weak_quiz_ids: set[int],
+) -> dict:
+    if isinstance(storage, dict) and isinstance(storage.get("assignments"), dict):
+        return storage
+    total_days = max(1, min(366, (plan.exam_date - date.today()).days + 1))
+    dates = [(date.today() + timedelta(days=offset)).isoformat() for offset in range(total_days)]
+    assignments = {value: {
+        "new_card_ids": [], "review_card_ids": [], "quiz_ids": [],
+        "completed_card_ids": [], "completed_quiz_ids": [],
+    } for value in dates}
+    learning_days = max(1, min(total_days, math.ceil(total_days * .6)))
+    new_cards = [
+        card.id for card in cards
+        if card.id not in reviewed_card_ids and card.id not in due_review_ids
+    ]
+    quiz_work = [item.id for item in quizzes if item.id in weak_quiz_ids]
+    quiz_work.extend(item.id for item in quizzes if item.id not in correct_quiz_ids and item.id not in quiz_work)
+    card_batch = max(1, math.ceil(len(new_cards) / learning_days)) if new_cards else 0
+    quiz_batch = max(1, math.ceil(len(quiz_work) / learning_days)) if quiz_work else 0
+    for offset in range(learning_days):
+        assigned_cards = new_cards[offset * card_batch:(offset + 1) * card_batch]
+        assigned_quiz = quiz_work[offset * quiz_batch:(offset + 1) * quiz_batch]
+        assignments[dates[offset]]["new_card_ids"] = assigned_cards
+        assignments[dates[offset]]["quiz_ids"] = assigned_quiz
+        for interval in (1, 3, 7):
+            if offset + interval < total_days:
+                review_ids = assignments[dates[offset + interval]]["review_card_ids"]
+                assignments[dates[offset + interval]]["review_card_ids"] = list(dict.fromkeys([
+                    *review_ids, *assigned_cards,
+                ]))
+    assignments[dates[0]]["review_card_ids"] = list(dict.fromkeys([
+        *assignments[dates[0]]["review_card_ids"], *sorted(due_review_ids),
+    ]))
+    storage = {"version": 1, "source_ids": source_ids, "assignments": assignments}
+    plan.source_ids_json = json.dumps(storage)
+    db.session.commit()
+    return storage
+
+
+def _stored_plan_schedule(storage: dict, cards: list[Card], quizzes: list[QuizItem], sources: list[Source]) -> list[dict]:
+    assignments = storage.get("assignments", {})
+    all_dates = sorted(assignments)
+    today_value = date.today().isoformat()
+    today_index = next((index for index, value in enumerate(all_dates) if value >= today_value), len(all_dates) - 1)
+    start = max(0, today_index - 3)
+    visible_dates = all_dates[start:start + 14]
+    card_map = {card.id: card for card in cards}
+    quiz_map = {item.id: item for item in quizzes}
+    source_map = {source.id: source for source in sources}
+    schedule = []
+    for value in visible_dates:
+        raw = assignments[value]
+        new_ids = [item_id for item_id in raw.get("new_card_ids", []) if item_id in card_map]
+        review_ids = [item_id for item_id in raw.get("review_card_ids", []) if item_id in card_map and item_id not in new_ids]
+        quiz_ids = [item_id for item_id in raw.get("quiz_ids", []) if item_id in quiz_map]
+        completed_cards = set(raw.get("completed_card_ids", []))
+        completed_quiz = set(raw.get("completed_quiz_ids", []))
+        assigned_card_ids = [*review_ids, *new_ids]
+        completed_count = len(set(assigned_card_ids) & completed_cards) + len(set(quiz_ids) & completed_quiz)
+        total_count = len(assigned_card_ids) + len(quiz_ids)
+        cards_payload = []
+        for item_id in assigned_card_ids:
+            card = card_map[item_id]
+            cards_payload.append({
+                "id": card.id, "source_id": card.source_id,
+                "source_title": source_map[card.source_id].title,
+                "front": card.front, "back": card.back, "ts_ms": card.ts_ms,
+                "assignment_type": "review" if item_id in review_ids else "new",
+                "completed": item_id in completed_cards,
+                "fsrs": json.loads(card.state.fsrs_json) if card.state and card.state.fsrs_json else None,
+            })
+        quiz_payload = []
+        for item_id in quiz_ids:
+            item = quiz_map[item_id]
+            normalized = normalize_mcq(json.loads(item.options_json or "[]"), item.answer)
+            if not normalized: continue
+            options, answer = normalized
+            quiz_payload.append({
+                "id": item.id, "source_id": item.source_id,
+                "source_title": source_map[item.source_id].title,
+                "stem": item.stem, "options": options, "answer": answer,
+                "explanation": item.explanation, "completed": item.id in completed_quiz,
+            })
+        session_date = datetime.strptime(value, "%Y-%m-%d").date()
+        status = "rest" if not total_count else "complete" if completed_count >= total_count else "missed" if value < today_value else "today" if value == today_value else "upcoming"
+        minutes = len(review_ids) + len(new_ids) * 2 + len(quiz_ids) * 2
+        source_titles = list(dict.fromkeys([
+            *[card_map[item_id].source.title for item_id in assigned_card_ids],
+            *[quiz_map[item_id].source.title for item_id in quiz_ids],
+        ]))
+        schedule.append({
+            "date": value,
+            "label": "Today" if value == today_value else "Tomorrow" if value == (date.today() + timedelta(days=1)).isoformat() else session_date.strftime("%a"),
+            "status": status, "reviews": len(review_ids), "new_cards": len(new_ids),
+            "quiz": len(quiz_ids), "estimated_minutes": minutes + (5 if minutes >= 35 else 0),
+            "completed_count": completed_count, "total_count": total_count,
+            "completion_pct": round(completed_count / max(1, total_count) * 100),
+            "new_cards_remaining": len(set(new_ids) - completed_cards),
+            "reviews_remaining": len(set(review_ids) - completed_cards),
+            "quiz_remaining": len(set(quiz_ids) - completed_quiz),
+            "source_titles": source_titles, "cards": cards_payload, "quiz_items": quiz_payload,
+            "recap": {
+                "cards": [card_map[item_id].front for item_id in assigned_card_ids if item_id in completed_cards],
+                "quiz": [quiz_map[item_id].stem for item_id in quiz_ids if item_id in completed_quiz],
+            },
+        })
+    return schedule
+
+
+def _today_session_tasks(today: dict | None) -> list[dict]:
+    if not today: return []
+    tasks = []
+    values = (
+        ("review", "Spaced review", today["reviews_remaining"], "review cards", 1, "cards"),
+        ("cards", "Active-recall flashcards", today["new_cards_remaining"], "new cards", 2, "cards"),
+        ("quiz", "Closed-book practice", today["quiz_remaining"], "questions", 2, "quiz"),
+    )
+    for kind, title, count, unit, minutes, icon in values:
+        if not count: continue
+        tasks.append({
+            "id": f"{today['date']}-{kind}", "kind": kind, "title": title,
+            "description": "Complete this assignment here. UniSync will remember it for this day.",
+            "count": count, "unit": unit, "minutes": count * minutes,
+            "action": "session", "session_date": today["date"], "start_kind": kind,
+            "icon": icon,
+        })
+    return tasks
 
 
 # --- Search and transcript-grounded Q&A ------------------------------------
@@ -338,40 +575,19 @@ def ask_source(source_id: int):
     source = _source(source_id)
     question = str((request.get_json() or {}).get("question") or "").strip()
     if not question: abort(400, description="Ask a question about this source.")
-    terms = {term for term in re.findall(r"[\w\u1000-\u109f]+", question.casefold()) if len(term) > 2}
-    ranked = []
-    for segment in source.segments:
-        words = set(re.findall(r"[\w\u1000-\u109f]+", segment.text.casefold()))
-        score = len(words & terms)
-        if score: ranked.append((score, segment))
-    ranked.sort(key=lambda item: (-item[0], item[1].start_ms))
-    chosen = [segment for _, segment in ranked[:6]]
-    if not chosen:
-        answer, citations = "This is not covered in this source.", []
-    else:
-        citations = [{"segment_id": segment.id, "ts_ms": segment.start_ms,
-                      "text": segment.text[:240]} for segment in chosen]
-        context = "\n".join(f"[{item['ts_ms']}] {item['text']}" for item in citations)
-        answer = _grounded_answer(question, context)
+    if len(question) > 4000: abort(413, description="Questions are limited to 4,000 characters.")
+    previous = ChatMessage.query.filter_by(
+        user_id=current_user_id(), source_id=source.id,
+    ).order_by(ChatMessage.created_at.desc()).limit(8).all()
+    history = [{"role": row.role, "text": row.text} for row in reversed(previous)]
+    from app.services.chat import answer_question
+    reply = answer_question(source, question, history)
     user_row = ChatMessage(user_id=current_user_id(), source_id=source.id, role="user", text=question)
-    answer_row = ChatMessage(user_id=current_user_id(), source_id=source.id, role="assistant", text=answer,
-                             citations_json=json.dumps(citations, ensure_ascii=False))
+    answer_row = ChatMessage(user_id=current_user_id(), source_id=source.id, role="assistant", text=reply.answer,
+                             citations_json=json.dumps(reply.citations, ensure_ascii=False))
     db.session.add_all([user_row, answer_row]); db.session.commit()
-    return jsonify({"answer": answer, "citations": citations}), 201
-
-
-def _grounded_answer(question: str, context: str) -> str:
-    if not current_app.config.get("DEEPSEEK_API_KEY"):
-        return "Relevant transcript evidence:\n\n" + context
-    from app.services.deepseek import LLMError, complete_json
-    try:
-        result = complete_json(
-            "Answer only from the supplied transcript excerpts. If evidence is insufficient, say this is not covered. Return JSON with one string field named answer.",
-            f"Question: {question}\n\nTranscript excerpts:\n{context}", max_tokens=1200, thinking=False,
-        )
-        return str(result.data.get("answer") or "This is not covered in this source.")[:8000]
-    except LLMError:
-        return "Relevant transcript evidence:\n\n" + context
+    return jsonify({"answer": reply.answer, "citations": reply.citations,
+                    "scope": reply.scope, "accepted": reply.accepted}), 201
 
 
 # --- Source correction, safety, and carry-forward ---------------------------

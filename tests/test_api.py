@@ -12,7 +12,7 @@ from app import create_app
 from app.config import Config
 from app.extensions import db
 from app.models import (
-    ActionItem, BlobRef, Card, Commitment, Decision, MindNode, OpenQuestion, QuizItem,
+    ActionItem, BlobRef, Card, Commitment, Concept, ConceptLink, Decision, MindNode, OpenQuestion, QuizItem,
     Origin, Retention, Section, Segment, Source, SourceKind, SourceState, Speaker,
     Translation,
 )
@@ -63,7 +63,8 @@ class ApiTest(unittest.TestCase):
         lecture = next(x for x in library.json["sources"] if x["kind"] == "lecture")
         detail = self.client.get(f"/api/sources/{lecture['id']}", headers=headers)
         self.assertEqual(detail.status_code, 200)
-        self.assertEqual(len(detail.json["cards"]), 5)
+        self.assertGreaterEqual(len(detail.json["cards"]), 15)
+        self.assertGreaterEqual(len(detail.json["quiz"]), 15)
         self.assertGreater(len(detail.json["segments"]), 0)
         self.assertGreater(len(detail.json["mindnodes"]), 0)
         self.assertTrue(all(
@@ -79,6 +80,33 @@ class ApiTest(unittest.TestCase):
             "youtube_video_id",
         ):
             self.assertNotIn(lecture_only, meeting_detail.json)
+
+    def test_concept_progress_does_not_inherit_whole_lecture_mastery(self):
+        headers = self.demo_headers()
+        lecture = Source.query.filter_by(kind=SourceKind.LECTURE).first()
+        concept = Concept(
+            user_id=lecture.user_id,
+            name="Astronomy nebulae",
+            slug="astronomy-nebulae",
+        )
+        db.session.add(concept)
+        db.session.flush()
+        db.session.add(ConceptLink(
+            concept_id=concept.id,
+            source_id=lecture.id,
+            section_id=None,
+            weight=1.0,
+        ))
+        db.session.commit()
+
+        response = self.client.get("/api/learning/progress", headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        topic = next(row for row in response.json["topics"] if row["id"] == concept.id)
+        source = next(row for row in response.json["sources"] if row["id"] == lecture.id)
+        self.assertGreater(source["unit_total"], 0)
+        self.assertEqual(topic["unit_total"], 0)
+        self.assertEqual(topic["unit_completed"], 0)
+        self.assertEqual(topic["mastery_pct"], 0)
 
     def test_register_login_and_private_route(self):
         payload = {"name": "Test", "email": "test@example.com", "password": "password123"}
@@ -187,6 +215,82 @@ class ApiTest(unittest.TestCase):
             set(health.json),
             {"data_api_configured", "js_runtime", "js_runtime_ready", "cookies_configured"},
         )
+
+    def test_related_lectures_include_project_and_youtube_results(self):
+        headers = self.demo_headers()
+        lecture = Source.query.filter_by(kind=SourceKind.LECTURE).one()
+        connected = Source(
+            user_id=lecture.user_id, kind=SourceKind.LECTURE, origin=Origin.UPLOAD,
+            title="Gradient descent in practice", summary_md="Train neural networks with gradients.",
+            duration_s=1200, state=SourceState.READY, pct=100, lang="en",
+        )
+        unrelated = Source(
+            user_id=lecture.user_id, kind=SourceKind.LECTURE, origin=Origin.UPLOAD,
+            title="Ancient Roman architecture", summary_md="Columns, arches, and aqueducts.",
+            duration_s=900, state=SourceState.READY, pct=100, lang="en",
+        )
+        db.session.add_all([connected, unrelated]); db.session.flush()
+        db.session.add(Section(
+            source_id=connected.id, order=0, title="Backpropagation and gradient descent",
+            start_ms=0, end_ms=1200_000, summary_md="Optimize network weights.",
+        ))
+        db.session.add(MindNode(
+            source_id=connected.id, order=0, depth=0,
+            label="How neural networks learn", ts_ms=0,
+        ))
+        db.session.commit()
+        youtube_results = [{
+            "video_id": "abcdefghijk", "title": "Neural networks visualized",
+            "channel": "ML School", "description": "", "thumbnail": None,
+            "published_at": "2026-08-01T00:00:00Z",
+            "url": "https://www.youtube.com/watch?v=abcdefghijk",
+        }]
+        with patch(
+            "app.api.sources.youtube.search_related_lectures",
+            return_value=(youtube_results, "ready"),
+        ) as search:
+            response = self.client.get(f"/api/sources/{lecture.id}/related", headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual([item["id"] for item in response.json["project"]], [connected.id])
+        self.assertIn("How neural networks learn", response.json["project"][0]["shared_topics"])
+        self.assertLessEqual(len(response.json["main_topics"]), 3)
+        self.assertEqual(response.json["youtube"], youtube_results)
+        self.assertEqual(response.json["youtube_status"], "ready")
+        self.assertIn("search_query=", response.json["youtube_search_url"])
+        self.assertEqual(search.call_args.args[0], "How neural networks learn")
+
+        meeting = Source.query.filter_by(kind=SourceKind.MEETING).one()
+        rejected = self.client.get(f"/api/sources/{meeting.id}/related", headers=headers)
+        self.assertEqual(rejected.status_code, 400)
+
+    def test_related_lectures_require_a_main_topic_not_a_generic_shared_word(self):
+        headers = self.demo_headers()
+        user_id = Source.query.filter_by(kind=SourceKind.LECTURE).one().user_id
+        qr = Source(
+            user_id=user_id, kind=SourceKind.LECTURE, origin=Origin.UPLOAD,
+            title="QR code generation with Python", summary_md="Create and customize QR codes.",
+            duration_s=600, state=SourceState.READY, pct=100, lang="en",
+        )
+        scraping = Source(
+            user_id=user_id, kind=SourceKind.LECTURE, origin=Origin.UPLOAD,
+            title="Web scraping with Python", summary_md="Extract data from web pages.",
+            duration_s=600, state=SourceState.READY, pct=100, lang="en",
+        )
+        advanced_qr = Source(
+            user_id=user_id, kind=SourceKind.LECTURE, origin=Origin.UPLOAD,
+            title="Advanced QR code generation", summary_md="Build robust custom QR codes.",
+            duration_s=600, state=SourceState.READY, pct=100, lang="en",
+        )
+        db.session.add_all([qr, scraping, advanced_qr]); db.session.commit()
+        with patch(
+            "app.api.sources.youtube.search_related_lectures",
+            return_value=([], "not_configured"),
+        ):
+            response = self.client.get(f"/api/sources/{qr.id}/related", headers=headers)
+        related_ids = [item["id"] for item in response.json["project"]]
+        self.assertIn(advanced_qr.id, related_ids)
+        self.assertNotIn(scraping.id, related_ids)
+        self.assertEqual(response.json["main_topics"], ["QR code generation with Python"])
 
     def test_mp4_upload_keeps_original_video_for_playback(self):
         headers = self.demo_headers()
@@ -331,6 +435,17 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(source["quiz_attempted"], 1)
         self.assertEqual(source["quiz_accuracy_pct"], 100)
 
+        collections = self.client.get("/api/learning/collections", headers=headers)
+        self.assertEqual(collections.status_code, 200, collections.json)
+        self.assertEqual(collections.json["lecture_count"], 1)
+        collection = collections.json["lectures"][0]
+        self.assertEqual(collection["id"], lecture_id)
+        self.assertGreaterEqual(collection["card_count"], 15)
+        self.assertGreaterEqual(collection["quiz_count"], 15)
+        attempted = next(row for row in collection["quiz"] if row["id"] == item["id"])
+        self.assertTrue(attempted["attempted"])
+        self.assertTrue(attempted["correct"])
+
     def test_source_can_be_deleted(self):
         headers = self.demo_headers()
         sources = self.client.get("/api/sources", headers=headers).json["sources"]
@@ -403,7 +518,18 @@ class ApiTest(unittest.TestCase):
 
     def test_generation_disables_thinking_for_faster_summaries(self):
         segment = SimpleNamespace(start_ms=0, text="The main point is concise.", speaker_label="speaker_0")
-        lecture_result = LLMResult({"summary_md": "Lecture summary."}, "{}", "test")
+        lecture_result = LLMResult({
+            "summary_md": "Lecture summary.",
+            "flashcards": [
+                {"front": f"Card {index}?", "back": f"Answer {index}", "ts_ms": 0}
+                for index in range(15)
+            ],
+            "quiz": [
+                {"type": "mcq", "stem": f"Quiz {index}?",
+                 "options": ["A", "B", "C", "D"], "answer": "A", "ts_ms": 0}
+                for index in range(15)
+            ],
+        }, "{}", "test")
         meeting_result = LLMResult({"summary_md": "Meeting summary."}, "{}", "test")
         with patch("app.services.generate.complete_json", side_effect=[lecture_result, meeting_result]) as complete:
             lecture, _ = generate.generate_lecture([segment], "Lecture", 1000)
@@ -414,6 +540,31 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(complete.call_args_list[0].kwargs["thinking"])
         self.assertFalse(complete.call_args_list[1].kwargs["thinking"])
         self.assertEqual(complete.call_args_list[0].kwargs["max_tokens"], Config.DEEPSEEK_GENERATION_MAX_TOKENS)
+
+    def test_generation_repairs_lecture_sets_below_fifteen(self):
+        segment = SimpleNamespace(start_ms=0, text="A supported lecture fact.", speaker_label="speaker_0")
+        initial = LLMResult({
+            "flashcards": [
+                {"front": f"Initial card {index}?", "back": "Fact", "ts_ms": 0}
+                for index in range(14)
+            ],
+            "quiz": [
+                {"type": "mcq", "stem": f"Initial quiz {index}?",
+                 "options": ["A", "B", "C", "D"], "answer": "A", "ts_ms": 0}
+                for index in range(14)
+            ],
+        }, "{}", "test")
+        supplement = LLMResult({
+            "flashcards": [{"front": "Supplemental card?", "back": "Fact", "ts_ms": 0}],
+            "quiz": [{"type": "mcq", "stem": "Supplemental quiz?",
+                      "options": ["A", "B", "C", "D"], "answer": "A", "ts_ms": 0}],
+        }, "{}", "test")
+        with patch("app.services.generate.complete_json", side_effect=[initial, supplement]) as complete:
+            lecture, _ = generate.generate_lecture([segment], "Lecture", 1000)
+        self.assertEqual(len(lecture.cards), 15)
+        self.assertEqual(len(lecture.quiz), 15)
+        self.assertEqual(complete.call_count, 2)
+        self.assertIn("Add at least 1 flashcards and 1 quiz questions", complete.call_args_list[1].args[1])
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ to go with it.
 """
 from __future__ import annotations
 
+import json
 import logging
 
 from app.config import Config
@@ -16,6 +17,9 @@ log = logging.getLogger(__name__)
 
 # ~4 chars per token; leave generous room for reasoning + output inside 1M.
 MAX_TRANSCRIPT_CHARS = 1_600_000
+MIN_LECTURE_CARDS = 15
+MIN_LECTURE_QUIZ = 15
+MAX_SUPPLEMENT_ATTEMPTS = 2
 
 
 def format_transcript(segments, multi_speaker: bool = False,
@@ -70,7 +74,67 @@ def generate_lecture(segments, title: str, duration_ms: int,
         max_tokens=Config.DEEPSEEK_GENERATION_MAX_TOKENS,
         thinking=False,
     )
-    return schemas.validate_lecture(result.data, duration_ms), result
+    artifacts = schemas.validate_lecture(result.data, duration_ms)
+    supplement_raw = []
+    for _ in range(MAX_SUPPLEMENT_ATTEMPTS):
+        missing_cards = max(0, MIN_LECTURE_CARDS - len(artifacts.cards))
+        missing_quiz = max(0, MIN_LECTURE_QUIZ - len(artifacts.quiz))
+        if not missing_cards and not missing_quiz:
+            break
+        existing = {
+            "flashcard_fronts": [item.front for item in artifacts.cards],
+            "quiz_stems": [item.stem for item in artifacts.quiz],
+        }
+        try:
+            extra = complete_json(
+                prompts.LECTURE_SUPPLEMENT_SYSTEM,
+                (
+                    f"Source type: lecture.\nTitle: {title}\n"
+                    f"Add at least {missing_cards} flashcards and {missing_quiz} quiz questions.\n"
+                    f"EXISTING ITEMS (do not duplicate):\n{json.dumps(existing, ensure_ascii=False)}\n\n"
+                    f"TRANSCRIPT (each line prefixed with milliseconds):\n{transcript}"
+                ),
+                model=model,
+                max_tokens=Config.DEEPSEEK_GENERATION_MAX_TOKENS,
+                thinking=False,
+            )
+        except LLMError:
+            log.warning("lecture supplement generation failed", exc_info=True)
+            break
+        supplement = schemas.validate_lecture(extra.data, duration_ms)
+        _merge_supplement(artifacts, supplement)
+        supplement_raw.append(extra.raw)
+        result.prompt_tokens += extra.prompt_tokens
+        result.completion_tokens += extra.completion_tokens
+        result.reasoning_tokens += extra.reasoning_tokens
+        result.cached_tokens += extra.cached_tokens
+    if supplement_raw:
+        result.raw = json.dumps({"initial": result.raw, "supplements": supplement_raw},
+                                ensure_ascii=False)
+    if len(artifacts.cards) < MIN_LECTURE_CARDS or len(artifacts.quiz) < MIN_LECTURE_QUIZ:
+        log.warning(
+            "lecture generation ended below target: %s cards, %s quiz questions",
+            len(artifacts.cards), len(artifacts.quiz),
+        )
+    return artifacts, result
+
+
+def _merge_supplement(target: schemas.LectureArtifacts,
+                      supplement: schemas.LectureArtifacts) -> None:
+    card_fronts = {item.front.casefold() for item in target.cards}
+    for item in supplement.cards:
+        if len(target.cards) >= schemas.MAX_FLASHCARDS:
+            break
+        if item.front.casefold() not in card_fronts:
+            target.cards.append(item)
+            card_fronts.add(item.front.casefold())
+    quiz_stems = {item.stem.casefold() for item in target.quiz}
+    for item in supplement.quiz:
+        if len(target.quiz) >= schemas.MAX_QUIZ_ITEMS:
+            break
+        if item.stem.casefold() not in quiz_stems:
+            target.quiz.append(item)
+            quiz_stems.add(item.stem.casefold())
 
 
 def generate_meeting(segments, title: str, duration_ms: int,

@@ -227,7 +227,10 @@ result = client.speech_to_text.convert(
 
 ## C2. Flashcards `[T1]` **P3**
 
-**Behavior** Generated per section with front, back, source timestamp, and a 1–5 difficulty. Target roughly 3–5 cards per 10 minutes of content — resist volume; bad cards poison a deck.
+**Behavior** Generate 15–20 cards per lecture, distributed across its sections,
+with front, back, source timestamp, and a 1–5 difficulty. If validation drops
+malformed output below 15, run a bounded supplement pass for new, transcript-
+supported cards. Finishing every card in a set opens a congratulations dialog.
 
 **Card quality rules in the prompt**
 - One fact per card, never compound
@@ -268,7 +271,12 @@ non-empty options and one correct answer. Distractors come from plausible
 misconceptions in the material. Cloze, short-answer, true/false, and ordering
 questions are not generated, stored through the API, or shown in the client.
 
-**Behavior** Each item carries an explanation and `ts_ms`. Wrong answer → show the explanation plus a "watch this part" button. Bloom's level tagged (`recall` / `apply` / `analyze`) so practice sets can be filtered by depth.
+**Behavior** Generate 15–20 validated MCQs per lecture. Each item carries an
+explanation and `ts_ms`. If validation leaves fewer than 15, run a bounded
+supplement pass without duplicating existing stems. Wrong answer → show the
+explanation plus a "watch this part" button. Completing the full quiz opens a
+congratulations dialog. A dedicated study-sets page groups all flashcards and
+quiz questions by their lecture and shows completion status.
 
 **Modes** Practice (immediate feedback, no score) · Test (scored, feedback at end) · Weak-areas (drawn from concepts with low mastery)
 
@@ -300,9 +308,9 @@ silently changing its format.
 
 ## C7. Study plan + exam countdown `[T3]` **P8**
 
-**Behavior** User sets an exam date and selects sources in scope. The planner combines FSRS due dates, quiz accuracy per concept, and days remaining to produce a daily target: "25 reviews, 10 new cards, one quiz on Fourier transforms."
+**Behavior** User sets an exam date and selects sources in scope. The planner combines FSRS due dates, latest quiz accuracy, incorrect answers, unfinished cards, and days remaining. It produces stable assignments for every day: due spaced reviews first, active-recall flashcards second, then closed-book quiz practice focused on the weakest lecture. Assigned cards and questions open in a focused popup inside the study-plan page instead of sending the learner back to a lecture.
 
-Progress ring, streak, and estimated coverage by exam day. Flags "you will not finish this material at your current pace" honestly rather than encouragingly.
+The plan stores completion separately for each calendar day, retains a recap of what was learned, and restores that state when a past, current, or future session is reopened. "Again" and "Hard" cards plus incorrect quiz answers are automatically assigned to the next available day. The plan includes a rolling 14-day window, next-day, three-day, and seven-day consolidation reviews, recovery days, estimated session time and breaks, lecture priority, progress, weak-question count, and projected exam-day coverage. It flags cram mode honestly when time is tight.
 
 **Edge cases** Exam sooner than FSRS intervals allow → switch to cram mode, prioritize coverage over retention, and say so explicitly · Needs real usage data to tune; expect to rewrite the heuristic after launch
 
@@ -559,18 +567,27 @@ of the video.
 
 ---
 
-## G2. Ask-the-lecture RAG chat `[T3]` **P7**
+## G2. Source-aware RAG chat `[T3]` **P7**
 
 **Purpose** Surprisingly cheap once transcripts exist — mostly wiring — and users hit it constantly.
 
 **Behavior**
 1. Embed segments with sqlite-vec at generation time
-2. Question → retrieve top-k segments (hybrid: vector + FTS5) → DeepSeek with the retrieved context
-3. Every answer cites timestamps; citations are clickable and seek the player
-4. Scope selector: this source · this course · everything
-5. Conversation history maintained per source
+2. Lecture question → use the YouTube/upload title, outline, key terms, and transcript to define the topic boundary → DeepSeek may add accurate general knowledge only inside that boundary
+3. Meeting question → answer only from the recorded meeting transcript; source summaries and general knowledge are not evidence
+4. Source-supported claims cite timestamps; citations are clickable and seek the player
+5. The assistant opens from a persistent floating launcher so learners can ask without leaving the transcript, overview, flashcards, quiz, or meeting artifacts
+6. Conversation history and draft state are isolated per source; the responsive panel becomes a bottom sheet on narrow screens
 
-**Edge cases** No relevant segments → say "this isn't covered in this lecture" rather than answering from general knowledge; this distinction is the whole value · Cross-source questions → retrieve across sources, cite each · Long conversations → 1M context makes truncation rarely necessary
+**Edge cases** A lecture question outside the source topic is declined even when the model knows the answer · a meeting question unsupported by the transcript is declined even when it matches the meeting topic · cross-source questions retrieve across sources and cite each · long conversations retain recent turns for follow-ups
+
+---
+
+## G3. Related lectures `[T2]` **P3**
+
+**Behavior** Lecture generation extracts 1-3 canonical main topics that pass a coverage test: each must describe a substantial portion of the lecture, never merely an example, tool, definition, side comment, or prerequisite. Every lecture overview shows these topics and two recommendation groups. "In your project" requires a strong phrase-level match between primary topics; generic shared words and course membership cannot create a match. Selecting a result opens it in UniSync. "From YouTube" searches the official YouTube Data API using only those extracted primary topics, excludes videos already saved in the project, and opens selections on YouTube. Repeated YouTube searches are cached to protect quota.
+
+**Edge cases** Lectures that share only a language, tool, or generic word are not related (for example, two unrelated Python lectures) · meetings never show lecture recommendations · older sources fall back to their title as one narrow topic · no related project lecture shows a useful empty state · a missing API key, exhausted quota, or transient YouTube failure never blocks the lecture page and provides a direct topic-search fallback · stale responses from a previously opened lecture are ignored.
 
 ---
 

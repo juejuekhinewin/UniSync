@@ -43,6 +43,46 @@ class YouTubeServiceTest(unittest.TestCase):
         self.assertTrue(info.captions_available)
         self.assertEqual(get.call_args.kwargs["params"]["part"], "snippet,contentDetails,status")
 
+    def test_related_search_uses_topic_query_and_filters_library_videos(self):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"items": [
+            {
+                "id": {"videoId": "aaaaaaaaaaa"},
+                "snippet": {"title": "Already saved", "channelTitle": "Course"},
+            },
+            {
+                "id": {"videoId": "bbbbbbbbbbb"},
+                "snippet": {
+                    "title": "Gradient Descent &amp; Backpropagation",
+                    "channelTitle": "ML University",
+                    "description": "A connected machine-learning lecture.",
+                    "publishedAt": "2026-08-01T00:00:00Z",
+                    "thumbnails": {"medium": {"url": "https://img.example/related.jpg"}},
+                },
+            },
+        ]}
+        youtube._related_cache.clear()
+        with patch.object(Config, "YOUTUBE_API_KEY", "test-key"), \
+             patch("app.services.youtube.httpx.get", return_value=response) as get:
+            items, status = youtube.search_related_lectures(
+                "neural networks gradient descent", lang="en-US",
+                exclude_ids={"aaaaaaaaaaa"}, limit=4,
+            )
+        self.assertEqual(status, "ready")
+        self.assertEqual([item["video_id"] for item in items], ["bbbbbbbbbbb"])
+        self.assertEqual(items[0]["title"], "Gradient Descent & Backpropagation")
+        params = get.call_args.kwargs["params"]
+        self.assertEqual(params["type"], "video")
+        self.assertEqual(params["order"], "relevance")
+        self.assertEqual(params["videoEmbeddable"], "true")
+        self.assertEqual(params["relevanceLanguage"], "en")
+
+    def test_related_search_without_api_key_is_optional(self):
+        with patch.object(Config, "YOUTUBE_API_KEY", ""):
+            items, status = youtube.search_related_lectures("neural networks")
+        self.assertEqual(items, [])
+        self.assertEqual(status, "not_configured")
+
     def test_extractor_tracks_are_merged_with_official_metadata(self):
         official = youtube.VideoInfo(
             "dQw4w9WgXcQ", "Official title", "University", 90, None, False, {}, {}, True,
